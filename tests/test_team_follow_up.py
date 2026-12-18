@@ -5,7 +5,7 @@ import pytest
 from nexus.models import PRICES
 from nexus.pipelines import team
 from nexus.run import open_runs_db, resume_pipeline, run_pipeline
-from tests.fakes import ScriptedOrchestrator, decide, final, scripted
+from tests.fakes import ScriptedOrchestrator, decide, final, scripted, tool_call
 from tests.test_team import user_text
 from tests.test_team_engineer import ORIGINAL, engineer_that_edits
 
@@ -77,6 +77,33 @@ def test_a_follow_up_can_send_the_engineer_without_scouting_again(project):
     result = follow_up(graph, "Go.")
     assert result.status == "waiting"
     assert result.waiting_for["files"] == ["/Jump.cs"]
+
+
+def test_a_rejected_batch_ends_with_its_request(project):
+    """A rejected batch is for the next engineer of the same request. It used
+    to come back in any later follow-up that sent the engineer, however unrelated."""
+    orch = ScriptedOrchestrator(
+        decide("engineer", brief="Set Speed to 12f in /Jump.cs."),
+        decide("finish", answer="Stopped: you rejected the change."),
+        decide("engineer", brief="Add a README."),
+    )
+    writes_a_readme = scripted(
+        tool_call("write_file", file_path="/README.md", content="# Game\n"),
+        final("Added README.md."),
+    )
+    graph = make_graph(orch, {"engineer": [engineer_that_edits(), writes_a_readme]})
+    start(project, graph)
+    decision = {"decision": "reject", "note": "leave the speed alone"}
+    result = resume_pipeline("t", decision, open_runs_db(), graph=graph)
+    assert result.status == "completed"
+    assert result.state["rejected"]["note"] == "leave the speed alone"  # kept while it may be used
+
+    result = follow_up(graph, "Add a README to the project.")
+    assert result.status == "waiting"
+    assert result.waiting_for["files"] == ["/README.md"]
+    assert "Jump.cs" not in result.waiting_for["diff"]
+    assert "<earlier_batch>" not in writes_a_readme.seen_prompts[0][-1].text
+    assert result.state["rejected"] == {}
 
 
 def test_every_turn_is_kept_in_order(project):

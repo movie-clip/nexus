@@ -59,6 +59,7 @@ request -> orchestrator -+- scout -----------------------------------+
   files. Reject writes nothing and passes your note to the orchestrator. If it
   sends the engineer again, the engineer starts from the rejected batch,
   staged again, with your note, and revises it instead of redoing the work.
+  A rejected batch ends with its request: a later follow-up starts without it.
   Line endings are kept line by line, and the diff warns if a change would
   alter endings it can't show. Only UTF-8 text can be changed: for a file in
   another encoding, or a binary file, the engineer gets an error it can report.

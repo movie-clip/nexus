@@ -31,6 +31,7 @@ by a demo; a live run backs it where a test can't reach the real API.
 | The engineer's edits are staged, never written directly; the run pauses with one diff for the whole batch | engineer flow tests; live run on impact (project untouched while paused) | C |
 | Approve applies the batch from a new process; reject writes nothing and passes the note on | approve/reject tests over a fresh SQLite connection; live reject | C |
 | A rejected batch is kept: the next engineer dispatch starts with it staged again (only files the project still matches) and sees the user's note; an approved batch is not kept | rejected-batch tests at the backend and through the pipeline | C, 2026-11-20 |
+| A rejected batch ends with its request: a follow-up request that sends the engineer starts from the project as it is, without the rejected change (the user's decision, 2026-12-18) | follow-up test (`test_a_rejected_batch_ends_with_its_request`) | 2026-12-18 |
 | A batch is applied whole or not at all: if a file changed on disk while waiting, nothing is written and nothing is verified; if a write fails partway, the files already written are put back | all-or-nothing, failed-write and not-verified tests | C, 2026-11-20 |
 | Line endings are kept line by line, and the diff warns about ending changes it can't show | mixed-ending tests incl. a replay of a real impact file; live re-stage | C |
 | A file that isn't UTF-8 text (another encoding, binary) can't be changed: the engineer gets a tool error and the run goes on; a byte order mark is kept | not-UTF-8 tests at the backend and through the pipeline; BOM test | C, 2026-11-20 |
@@ -63,15 +64,11 @@ by a demo; a live run backs it where a test can't reach the real API.
 | The engineer is told that one response's tool calls run at the same time, so it changes each file at most once per response | prompt test; still to confirm in the traces of the next real run | post-F |
 | `nexus.resume` finds the run's pipeline from any folder | `test_resume_finds_the_pipeline_from_any_folder` | post-F |
 
-## Open defects (found 2026-12-18)
+## Open defects
 
-A review on 2026-12-18 ran each case below against the code. Remove a row when
-its fix and test land. (The other defects found in the same review are fixed:
-see the 2026-12-18 rows above.)
-
-| Promise it breaks | What happens | Shown by |
-|---|---|---|
-| A rejected batch is kept for the next engineer | It is kept past the end of its request: a later, unrelated follow-up that sends the engineer gets the rejected change staged again. Needs the user's decision (it changes the 2026-11-20 rule) | scripted run: reject, finish, follow-up |
+None known. A review on 2026-12-18 ran its findings against the code; each is
+fixed and has a row marked 2026-12-18 above. List a defect here when one is
+found, and remove it when its fix and test land.
 
 ## Slice F: the first real task (done)
 

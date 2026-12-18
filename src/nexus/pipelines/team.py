@@ -31,7 +31,8 @@ pauses at ``approve`` and shows the whole batch as one diff. The user approves
 (``apply`` writes it to the project, or none of it if a file changed on disk since) or
 rejects with a note; either way the outcome goes back to the orchestrator as a
 report from "user". A rejected batch is kept in ``rejected`` and staged again
-for the next engineer dispatch, which revises it instead of starting over.
+for the next engineer dispatch of the same request, which revises it instead
+of starting over; a follow-up request starts without it.
 After an approval, ``verify`` runs the project's ``verify`` commands (a
 compile, say) in order without asking, stopping at the first failure; they
 report as "verify" and don't use up rounds. Specialists see only
@@ -157,7 +158,9 @@ nothing unless it asks for that.
 user's note, or finish and explain what was proposed and why it stopped. The \
 engineer starts from its rejected batch, staged again, and is shown the note, \
 so the brief says what to change about that batch; if the whole approach was \
-wrong, tell it to undo the batch and start over.
+wrong, tell it to undo the batch and start over. This holds within one \
+request: a batch rejected in an earlier request is gone, and the engineer \
+starts from the project as it is.
 - Don't repeat a step that already answered the question. If a report leaves a \
 specific gap, send a narrower brief about that gap.
 - Finish when every claim you will make is backed by a report. If something is \
@@ -340,7 +343,8 @@ class TeamState(BaseState, total=False):
     brief: str
     pending: list[ChangeDict]  # the engineer's staged batch, awaiting approval
     # The batch the user last rejected, with their note: {"batch": [...], "note": str}.
-    # Staged again for the next engineer dispatch, then cleared.
+    # Staged again for the next engineer dispatch, then cleared; also cleared
+    # when a follow-up request starts.
     rejected: dict
     approval: dict  # {"decision": "approve" | "reject", "note": str}
     command: dict  # the orchestrator's pick for the tester: {"name": str, "args": {...}}
@@ -564,7 +568,15 @@ def build(
             "cost_at_end": state.get("cost_usd", 0.0),
         }
         log.info("follow-up to turn %d", len(state.get("turns", [])) + 1)
-        return {"turns": [turn], "request": state["follow_up"], "follow_up": "", "answer": ""}
+        return {
+            "turns": [turn],
+            "request": state["follow_up"],
+            "follow_up": "",
+            "answer": "",
+            # A rejected batch belongs to the request it was made for (the
+            # user's decision, 2026-12-18): a new request starts without it.
+            "rejected": {},
+        }
 
     def read_only(role: str):
         spec = READ_ONLY_SPECIALISTS[role]
