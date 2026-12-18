@@ -3,15 +3,17 @@
 An engineering assistant built on LangGraph and Deep Agents. You send it a
 request in plain text about a project; agents explore it, change it only
 with your approval, run its configured builds and tests, and answer. You start
-every run by hand. What "done" means: `DONE.md`. The research nexus started
-from is archived in `research/archive/`; nexus has since gone its own way.
-What a run does step by step, and where its tokens go:
-`research/request-lifecycle.md`.
+every run by hand. What "done" means, and the defects known to be open:
+`DONE.md`. What a run does step by step, and where its tokens go:
+`research/request-lifecycle.md`. The other files in `research/` are dated
+reports, each with a status note on top; the research nexus started from is
+archived in `research/archive/`, and nexus has since gone its own way.
 
 ## Ask
 
 ```sh
-# once: put your key in nexus's .env (git-ignored)
+# once: put your key in nexus's .env (git-ignored). This line makes a new
+# .env; if you already have one, add the line to it in an editor instead.
 echo ANTHROPIC_API_KEY=sk-ant-... > .env
 
 uv run python -m nexus "how does the character controller handle jumping?" --project C:\projects\impact
@@ -31,8 +33,9 @@ request -> orchestrator -+- scout -----------------------------------+
 ```
 
 - The **orchestrator** (no file access) reads the request and every
-  report so far, and each round picks: send the scout or the reviewer a
-  self-contained brief, or finish with the answer. Its choice is JSON enforced
+  report so far, and each round picks one step: send a specialist (scout,
+  reviewer or engineer) a self-contained brief, have the tester run a
+  command, or finish with the answer. Its choice is JSON enforced
   by the API's structured output; LangGraph routes on it in plain code, and
   each decision and its reason is logged.
 - The **scout** finds what is actually in the repo; the **reviewer** checks a
@@ -264,6 +267,8 @@ src/nexus/
 projects/         per-project commands the tester may run (<name>.toml)
 scripts/check.py  every check nexus must pass
 tests/
+research/         request-lifecycle.md (kept current), dated reports, the archived starting research
+runs/             git-ignored: nexus.sqlite (every run) and logs/ (command output)
 ```
 
 ## Adding a pipeline

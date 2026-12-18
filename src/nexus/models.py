@@ -74,9 +74,10 @@ UNKNOWN_PRICE = max(PRICES.values(), key=lambda p: p.output)
 def make_model(model: str = DEFAULT_MODEL, effort: str = "medium") -> ChatAnthropic:
     """A ChatAnthropic client with nexus defaults.
 
-    * ``effort`` is set explicitly. Sonnet 5.5 and Opus 5.5 can't turn
-      thinking off, so effort is the depth control, and their defaults differ
-      (Sonnet ``high``, Opus ``medium``).
+    * ``effort`` is set explicitly. Opus 5.5 can't turn thinking off, and
+      Sonnet 5.5 only with ``thinking: {"type": "between_tools"}`` (nexus
+      leaves thinking on), so effort is the depth control, and their defaults
+      differ (Sonnet ``high``, Opus ``medium``).
     * Server-side refusal fallbacks are on: if a safety classifier declines a
       request, the API re-runs it on a fallback model instead of stopping.
     * The SDK already retries 429, 5xx and connection errors per API call.

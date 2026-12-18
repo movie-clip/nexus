@@ -55,6 +55,20 @@ by a demo; a live run backs it where a test can't reach the real API.
 | The engineer is told that one response's tool calls run at the same time, so it changes each file at most once per response | prompt test; still to confirm in the traces of the next real run | post-F |
 | `nexus.resume` finds the run's pipeline from any folder | `test_resume_finds_the_pipeline_from_any_folder` | post-F |
 
+## Open defects (found 2026-12-18, not fixed yet)
+
+A review on 2026-12-18 ran each case below against the code. Until they are
+fixed, the promises they touch don't fully hold on Windows. Remove a row when
+its fix and test land.
+
+| Promise it breaks | What happens | Shown by |
+|---|---|---|
+| The engineer's edits are staged, never written directly; it can't escape the project | `write_file` with a path like `/C:/Users/me/x.txt` writes that file at once, anywhere on the PC: no staging, no approval, and the file is not in the batch | `StagedBackend.write` and a scripted engineer run; `apply_changes` follows such a path too |
+| `.env` is unreadable (ask agent, scout, reviewer, engineer) | `read_file` on `/.env::$DATA` or `/.env ` (a space at the end) returns the file: Windows opens `.env` for both names, and the deny rule matches neither | scripted scout run |
+| The engineer cannot write `.git` or `.env` | Writes to `/.env::$DATA`, `/.env ` and `/.git./hooks/x` are staged and, once approved, land in `.env` and `.git`; a `.git` folder below the root (`/sub/.git/`) is not covered at all. The paths do show in the diff you approve | scripted engineer runs; `apply_changes` |
+| Cost counts cache writes | When the API reports cache writes by lifetime (5-minute, 1-hour), LangChain sets `cache_creation` to 0, so nexus prices those tokens as plain input (1x instead of 1.25x): cost is understated. Not yet confirmed against a live response | `cost_usd` on usage built by `langchain_anthropic` 1.7.5: $2.00 for 1M cache-write tokens on Sonnet 5.5, not $2.50 |
+| The tester's report has the result | A test command that exits 0 while its results file lists failed tests is reported "succeeded" (the failed tests are listed under it) | `commands.passed` on a results file with `failed="2"` |
+
 ## Slice F: the first real task (done)
 
 On 2026-10-07 the team fixed `DurationFormatter`'s handling of NaN and
