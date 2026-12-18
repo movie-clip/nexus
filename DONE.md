@@ -69,8 +69,17 @@ by a demo; a live run backs it where a test can't reach the real API.
 
 ## Open defects
 
-None known. List a defect here when one is found, and remove it when its fix
-and test land.
+List a defect here when one is found, and remove it when its fix and test
+land.
+
+- **Line numbers in an answer can be off by a few lines** (found 2026-12-18 in
+  the first real run after the library upgrade, thread `smoke-20261218`; not
+  caused by the upgrade). The prompts ask for `path:line` citations, but Deep
+  Agents' `read_file` shows a file's text without line numbers (only a header
+  with the range it read), so the model counts lines itself. In that run the
+  facts, file paths and quoted code were right, the lines it had from `grep`
+  were right, and four citations it had counted were 1 to 3 lines off. What to
+  do about it is the user's decision, pending.
 
 ## Slice F: the first real task (done)
 
