@@ -54,6 +54,7 @@ by a demo; a live run backs it where a test can't reach the real API.
 | Each specialist has a model-call limit (set per role in code): the last call may not use tools and is told to write its report, a model that ignores that is stopped anyway, and the report says it was cut short | step-limit tests; live `tool_choice: none` call after tool use, 2026-10-07 | pre-F |
 | A specialist's report says so when its last reply was cut off at the output limit, declined (with the category), or empty | early-ending tests | 2026-11-20 |
 | A reply the model declined doesn't stop a specialist's step: it becomes the report (with what the model wrote before it), the calls made are paid for, the run goes on and the orchestrator is told; an engineer declined partway still offers what it staged. A decline in the orchestrator's own call stops the run at that step, naming the category | refusal tests: nexus's real Claude client over a fake HTTP connection, replying with the refusal from Anthropic's docs | 2026-12-18 |
+| Every prompt that asks for `path:line` citations (scout, reviewer, `ask`) tells the agent to take line numbers from `grep` in "content" mode, because `read_file` shows text without them | citation tests; one real run on impact (thread `smoke-20261218-b`): all 17 cited lines exact, where the same question had four lines 1 to 3 off before | 2026-12-18 |
 | Specialists can't start Deep Agents' sub-subagents (`task`), whose calls no limit would count: the tool is not offered and is refused if called | hidden-tool tests | pre-F |
 | Each request has a budget (`--budget`): the orchestrator sees spent and left, and once it is spent only "finish" is offered | budget tests; CLI flag test | pre-F |
 | Every model call is priced and logged as it ends (`model call 7 (scout): $0.03, run so far $0.41`); a failed run shows what the attempt spent, the failed step included, and an interrupted one logs it | cost meter tests | pre-F |
@@ -69,19 +70,8 @@ by a demo; a live run backs it where a test can't reach the real API.
 
 ## Open defects
 
-List a defect here when one is found, and remove it when its fix and test
-land.
-
-- **Line numbers in an answer can be off by a few lines** (found 2026-12-18 in
-  the first real run after the library upgrade, thread `smoke-20261218`; not
-  caused by the upgrade). Deep Agents' `read_file` shows a file's text without
-  line numbers (only a header with the range it read), so the model counted
-  lines itself: the facts, paths and quoted code were right, the lines it had
-  from `grep` were right, and four it had counted were 1 to 3 lines off.
-  Since 2026-12-18 the scout, reviewer and `ask` prompts tell the agent to
-  take line numbers from `grep` in "content" mode (tests pin the instruction
-  and what it relies on). Whether a real model then cites exact lines is not
-  yet confirmed on a real run; remove this item when it is.
+None known. List a defect here when one is found, and remove it when its fix
+and test land.
 
 ## Slice F: the first real task (done)
 
