@@ -16,6 +16,7 @@ by a demo; a live run backs it where a test can't reach the real API.
 | A node that raises a transient error is retried with backoff, one log line per retry; programming errors are not retried | failure drills via the smoke pipeline's `fail_*` inputs | 2 |
 | A failed run returns `status=failed`, the failed node and the error as JSON, keeps the work finished before the failure, logs the traceback once, and exits 3 | failure-report tests, subprocess test | 2 |
 | `python -m nexus "<request>" --project P` answers about P, with cost in US dollars | ask pipeline test (scripted model); first live run | A |
+| `nexus.resume --thread <id> --show` prints where a saved run stands, again: its answer, the diff or command it is waiting on, or the step it stopped at and why (a run that was cut off included). It runs nothing and writes nothing | show tests (same output as the run printed; no model call, no new checkpoint; the decision still works after) | 2026-12-18 |
 | Output is UTF-8 on stdout and stderr, also when piped or redirected, so no character in an answer, a diff or an error message can fail the print | piped-output tests for `nexus`, `nexus.resume` and `nexus.run` (a cp1252 stream that rejects `→`) | 2026-12-18 |
 | The ask agent cannot change the project: no write tools offered, writes denied, traversal blocked, `.env` unreadable, no shell | agent permission tests (exact error per case) | A |
 | A path is judged by the real file it means, for every agent: no spelling Windows accepts (`.env::$DATA`, `.env ` with a space at the end, the short name `ENV~1`, another case) opens `.env`, and a path that leaves the project (a drive path like `/C:/…`, a junction or link) is a tool error, not a failed run. A hard link to `.env` under another name is not detected | path rule tests (`tests/test_project_fs.py`); read-only agent tests under every name; link tests | 2026-12-18 |
@@ -71,7 +72,6 @@ above.)
 | Promise it breaks | What happens | Shown by |
 |---|---|---|
 | A run can be stopped | Ctrl+C while the tester's command runs is not seen until the command ends, and the command is left to run to its end | a simulated interrupt during `commands._run_one` |
-| A run's outcome can be read after the fact | Nothing prints a saved run's answer or its waiting diff again: if the terminal closed, or the output was lost, the diff to approve can't be seen | no such command |
 | A rejected batch is kept for the next engineer | It is kept past the end of its request: a later, unrelated follow-up that sends the engineer gets the rejected change staged again. Needs the user's decision (it changes the 2026-11-20 rule) | scripted run: reject, finish, follow-up |
 
 ## Slice F: the first real task (done)

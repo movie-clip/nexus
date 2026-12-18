@@ -41,7 +41,7 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.graph.state import CompiledStateGraph
-from langgraph.types import Command
+from langgraph.types import Command, StateSnapshot
 from pydantic import TypeAdapter, ValidationError
 
 from nexus import tracing
@@ -209,18 +209,7 @@ def resume_pipeline(
         raise InputError("give a decision or a message, not both")
     if message is not None and not message.strip():
         raise InputError("the message is empty")
-    checkpointer = checkpointer or open_runs_db()
-    config: RunnableConfig = {"configurable": {"thread_id": thread_id}}
-    saved = checkpointer.get_tuple(config)
-    if saved is None:
-        raise InputError(f"no run with thread {thread_id!r}")
-    if graph is None:
-        graph = load_graph(str(saved.metadata.get("pipeline", "")), config_file)
-    graph = graph.copy(update={"checkpointer": checkpointer})
-    # Checkpoints only keep the metadata of the call that wrote them, so the
-    # resumed steps must carry the pipeline name too, or the next resume can't
-    # find the graph.
-    config["metadata"] = {"pipeline": graph.get_name()}
+    graph, config = _saved(thread_id, checkpointer, graph, config_file)
     snapshot = graph.get_state(config)
     takes_messages = takes_follow_ups(graph)
     if snapshot.interrupts and decision is None:
@@ -240,6 +229,66 @@ def resume_pipeline(
         raise InputError(f"thread {thread_id!r} has already completed{hint}")
     log.info("resume graph=%s thread=%s", graph.get_name(), thread_id)
     return _drive(graph, payload, config, resumed=True)
+
+
+def _saved(
+    thread_id: str,
+    checkpointer: BaseCheckpointSaver | None,
+    graph: CompiledStateGraph | None,
+    config_file: Path,
+) -> tuple[CompiledStateGraph, RunnableConfig]:
+    """A saved run's graph, bound to the checkpointer, and the config that names
+    the run. ``InputError`` if there is no such run."""
+    checkpointer = checkpointer or open_runs_db()
+    config: RunnableConfig = {"configurable": {"thread_id": thread_id}}
+    saved = checkpointer.get_tuple(config)
+    if saved is None:
+        raise InputError(f"no run with thread {thread_id!r}")
+    if graph is None:
+        graph = load_graph(str(saved.metadata.get("pipeline", "")), config_file)
+    graph = graph.copy(update={"checkpointer": checkpointer})
+    # Checkpoints only keep the metadata of the call that wrote them, so the
+    # resumed steps must carry the pipeline name too, or the next resume can't
+    # find the graph.
+    config["metadata"] = {"pipeline": graph.get_name()}
+    return graph, config
+
+
+def saved_run(
+    thread_id: str,
+    checkpointer: BaseCheckpointSaver | None = None,
+    graph: CompiledStateGraph | None = None,
+    config_file: Path = CONFIG_FILE,
+) -> RunResult:
+    """How a saved run stands, read from its checkpoint: nothing is run and
+    nothing is written. For printing an answer, or the question a paused run
+    is waiting on, again.
+
+    A run that stopped partway is ``failed``, with the step it stopped at. Its
+    error is the one saved with that step; a run that was cut off (Ctrl+C, a
+    closed terminal) has none saved.
+    """
+    graph, config = _saved(thread_id, checkpointer, graph, config_file)
+    snapshot = graph.get_state(config)
+    if snapshot.interrupts or not snapshot.next:
+        return _settled(graph, thread_id, snapshot)
+    failed = next((task for task in snapshot.tasks if task.error), None)
+    return RunResult(
+        thread_id,
+        "failed",
+        snapshot.values,
+        failed_node=failed.name if failed else snapshot.next[0],
+        error=str(failed.error) if failed else "the run was cut off before this step finished",
+    )
+
+
+def _settled(graph: CompiledStateGraph, thread_id: str, snapshot: StateSnapshot) -> RunResult:
+    """The result of a run that is waiting for a decision or has completed."""
+    if snapshot.interrupts:
+        return RunResult(
+            thread_id, "waiting", snapshot.values, waiting_for=snapshot.interrupts[0].value
+        )
+    return RunResult(thread_id, "completed", snapshot.values, follow_ups=takes_follow_ups(graph))
 
 
 def _drive(
@@ -291,11 +340,9 @@ def _stream(graph: CompiledStateGraph, payload: Any, config: RunnableConfig) -> 
     snapshot = graph.get_state(config)
     if snapshot.interrupts:
         log.info("waiting thread=%s node=%s", thread_id, ",".join(snapshot.next))
-        return RunResult(
-            thread_id, "waiting", snapshot.values, waiting_for=snapshot.interrupts[0].value
-        )
-    log.info("completed thread=%s", thread_id)
-    return RunResult(thread_id, "completed", snapshot.values, follow_ups=takes_follow_ups(graph))
+    else:
+        log.info("completed thread=%s", thread_id)
+    return _settled(graph, thread_id, snapshot)
 
 
 # --- CLI --------------------------------------------------------------------

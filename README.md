@@ -76,6 +76,12 @@ request -> orchestrator -+- scout -----------------------------------+
   "write EditMode tests for the crate pipeline and run them").
 - Every run is saved in `runs/nexus.sqlite` (git-ignored), so a paused or
   failed run continues later from a new terminal with `nexus.resume`.
+  To read a run again without running anything (its answer, the diff or
+  command it is waiting on, or the step it stopped at and why):
+
+  ```sh
+  uv run python -m nexus.resume --thread <id> --show
+  ```
 - A finished run takes a **follow-up**: when the answer is a plan or asks you
   to decide, reply on the same thread, and the team continues with the earlier
   requests, answers and reports in view (no scouting the same code again):
@@ -134,7 +140,7 @@ The same graphs work in two ways:
 | | Command | Use it for |
 |---|---|---|
 | **Ask** | `uv run python -m nexus "<request>" --project <path>` | a request in plain text (team by default) |
-| **Resume** | `uv run python -m nexus.resume --thread <id> [--decision approve\|reject \| --message "..."]` | answer a paused run, retry a failed one, or follow up a finished one |
+| **Resume** | `uv run python -m nexus.resume --thread <id> [--decision approve\|reject \| --message "..." \| --show]` | answer a paused run, retry a failed one, follow up a finished one, or print where a run stands again |
 | **Run** | `uv run python -m nexus.run --pipeline <name>` | any pipeline, inputs via `--set`, result as JSON |
 | **Inspect** | `uv run langgraph dev` | developing: local API and Studio UI to watch and step through runs (in-memory, dev only) |
 

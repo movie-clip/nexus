@@ -6,6 +6,7 @@ import json
 import sys
 
 import pytest
+from langchain_core.runnables import RunnableLambda
 
 from nexus import __main__ as nexus_cli
 from nexus import resume as resume_cli
@@ -243,3 +244,120 @@ def test_a_character_utf8_cannot_hold_prints_as_a_question_mark(monkeypatch):
     print("half: \ud83d")
     print("half: \ud83d", file=sys.stderr)
     assert written("stdout").strip() == written("stderr").strip() == "half: ?"
+
+
+# --- reading a saved run again ---------------------------------------------------------
+
+
+def test_show_prints_the_waiting_diff_again_and_runs_nothing(cli, monkeypatch, project, capsys):
+    orch = ScriptedOrchestrator(
+        decide("engineer", brief="Set Speed to 12f."),
+        decide("finish", answer="Speed is now 12."),
+    )
+    use_team(monkeypatch, orch, [engineer_that_edits()])
+    assert run(project) == 4
+    first = capsys.readouterr()
+    calls, saved = len(orch.calls), checkpoints("t")
+
+    for _ in range(2):  # as often as you like
+        assert resume_cli.main(["--thread", "t", "--show"]) == 4
+        again = capsys.readouterr()
+        assert again.out == first.out
+        assert "+    float Speed = 12f;" in again.out
+        assert "[waiting] thread=t" in again.err
+        assert "nexus.resume --thread t --decision approve" in again.err
+    assert (len(orch.calls), checkpoints("t")) == (calls, saved)
+    assert (project / "Jump.cs").read_bytes() == ORIGINAL.encode()
+
+    # The run is as it was: the decision still applies the batch.
+    assert resume_cli.main(["--thread", "t", "--decision", "approve"]) == 0
+    assert b"12f" in (project / "Jump.cs").read_bytes()
+
+
+def test_show_prints_a_finished_answer_again(cli, monkeypatch, project, capsys):
+    orch = ScriptedOrchestrator(decide("finish", answer="Plan: raise Speed."))
+    use_team(monkeypatch, orch)
+    assert run(project) == 0
+    first = capsys.readouterr()
+
+    assert resume_cli.main(["--thread", "t", "--show"]) == 0
+    again = capsys.readouterr()
+    assert again.out == first.out == "Plan: raise Speed.\n"
+    assert "[completed] thread=t cost=$0.0000" in again.err
+    assert 'Reply: python -m nexus.resume --thread t --message "..."' in again.err
+    assert len(orch.calls) == 1
+
+
+def test_show_of_a_failed_run_says_where_it_stopped_and_why(cli, monkeypatch, project, capsys):
+    orch = ScriptedOrchestrator()  # no decisions: the orchestrator step raises
+    use_team(monkeypatch, orch)
+    assert run(project) == 3
+    capsys.readouterr()
+
+    assert resume_cli.main(["--thread", "t", "--show"]) == 3
+    again = capsys.readouterr()
+    assert again.out == ""
+    assert "Stopped at step orchestrator: IndexError('pop from empty list')" in again.err
+    assert "[failed] thread=t cost=$0.0000\n" in again.err  # no "this attempt spent": none was made
+    assert "Retry the failed step: python -m nexus.resume --thread t" in again.err
+    assert len(orch.calls) == 1
+
+    orch.decisions.append(decide("finish", answer="Done."))
+    assert resume_cli.main(["--thread", "t"]) == 0
+
+
+def test_show_of_a_run_that_was_cut_off_names_the_step(cli, monkeypatch, project, capsys):
+    """Ctrl+C or a closed terminal: the step never finished, and no error was saved."""
+
+    class CutOff(ScriptedOrchestrator):
+        def with_structured_output(self, schema, method: str):
+            def respond(messages):
+                raise KeyboardInterrupt
+
+            return RunnableLambda(respond)
+
+    use_team(monkeypatch, CutOff())
+    with pytest.raises(KeyboardInterrupt):
+        run(project)
+    capsys.readouterr()
+
+    assert resume_cli.main(["--thread", "t", "--show"]) == 3
+    err = capsys.readouterr().err
+    assert "Stopped at step orchestrator: the run was cut off before this step finished" in err
+    assert "Retry the failed step: python -m nexus.resume --thread t" in err
+
+
+def checkpoints(thread: str) -> int:
+    from nexus.run import open_runs_db
+
+    return len(list(open_runs_db().list({"configurable": {"thread_id": thread}})))
+
+
+def test_show_as_json(cli, monkeypatch, project, capsys):
+    use_team(
+        monkeypatch,
+        ScriptedOrchestrator(decide("engineer", brief="Set Speed to 12f.")),
+        [engineer_that_edits()],
+    )
+    assert run(project) == 4
+    capsys.readouterr()
+    assert resume_cli.main(["--thread", "t", "--show", "--json"]) == 4
+    result = json.loads(capsys.readouterr().out)
+    assert result["status"] == "waiting"
+    assert "Speed = 12f" in result["waiting_for"]["diff"]
+
+
+@pytest.mark.parametrize(
+    ("argv", "message"),
+    [
+        (["--thread", "nope", "--show"], "no run with thread 'nope'"),
+        (["--thread", "t", "--show", "--decision", "approve"], "not allowed with"),
+        (["--thread", "t", "--show", "--message", "x"], "not allowed with"),
+        (["--thread", "t", "--show", "--note", "x"], "--note goes with --decision"),
+    ],
+)
+def test_show_refuses_bad_arguments(cli, capsys, argv, message):
+    with pytest.raises(SystemExit) as exit_info:
+        resume_cli.main(argv)
+    assert exit_info.value.code == 2
+    assert message in capsys.readouterr().err

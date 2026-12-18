@@ -17,6 +17,9 @@ project's config (``projects/<name>.toml``) sets that command to run without ask
 A finished team run takes a follow-up on the same thread, e.g. to approve a
 plan it proposed: ``python -m nexus.resume --thread <id> --message "..."``.
 
+``python -m nexus.resume --thread <id> --show`` prints a run's answer, or the
+diff or command it is waiting on, again. It runs nothing.
+
 The answer is printed to stdout as Markdown; progress (including each routing
 decision), cost and the thread id go to stderr. ``--json`` prints the full run
 result instead. Both streams are UTF-8, also when piped or redirected. Exit
@@ -84,8 +87,12 @@ def main(argv: list[str] | None = None) -> int:
     return show(result, as_json=args.json)
 
 
-def show(result: RunResult, as_json: bool = False) -> int:
-    """Print a run's outcome for a person (or as JSON) and return its exit code."""
+def show(result: RunResult, as_json: bool = False, saved: bool = False) -> int:
+    """Print a run's outcome for a person (or as JSON) and return its exit code.
+
+    ``saved``: the result was read from the run's checkpoint (``nexus.resume
+    --show``), not made by running it just now.
+    """
     if as_json:
         print(json.dumps(asdict(result), indent=2, default=str))
     elif result.status == "completed":
@@ -102,7 +109,10 @@ def show(result: RunResult, as_json: bool = False) -> int:
         # turn; show this request's too.
         state = cast(team.TeamState, result.state)
         line += f" (this request ${team.Limits.of(state).spent_usd:.4f})"
-    if result.status == "failed":
+    if result.status == "failed" and saved:
+        # A live run logs its error as it fails; a saved one has only this.
+        print(f"Stopped at step {result.failed_node}: {result.error}", file=sys.stderr)
+    elif result.status == "failed":
         # The failed step's spending is not in the run's cost; show it.
         line += f" (this attempt spent ${result.spent_usd:.4f}, the failed step included)"
     print(line, file=sys.stderr)
