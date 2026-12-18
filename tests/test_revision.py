@@ -91,6 +91,7 @@ def test_a_folder_that_is_not_a_repository_has_no_commit(project):
     assert commands.git_revision(project) == (None, False)
 
 
+@needs_git  # to make the repository; the lookup itself is then told there is no git
 def test_without_git_installed_there_is_no_commit(repo, monkeypatch):
     monkeypatch.setattr(shutil, "which", lambda name: None)
     assert commands.git_revision(repo) == (None, False)
