@@ -53,8 +53,10 @@ Each round is one orchestrator decision and one step.
 ### Scout / reviewer (`read_only` in `team.build`): a Deep Agent per dispatch
 
 - A fresh Deep Agent (`agents.read_only_agent`) is built for every dispatch:
-  a `FilesystemBackend` rooted at the project (virtual mode, no traversal),
-  write tools and `task` hidden, writes and `.env` reads denied, scratch files
+  a `ProjectFiles` backend rooted at the project (read-only; it judges the
+  real file a path means, so no spelling or link reaches `.env` or leaves the
+  project: `nexus.project_fs`), write tools and `task` hidden, writes and
+  `.env` reads denied by permission rules too, scratch files
   kept in memory, the project's `AGENTS.md`/`CLAUDE.md` loaded as memory, and
   (reviewer) a skill shelf with `code-review` and `codebase-design`.
 - It sees **only the brief** as its one user message. It loops: model call ->
@@ -69,7 +71,8 @@ Each round is one orchestrator decision and one step.
 ### Engineer (`engineer` in `team.build`) -> approve -> apply -> verify
 
 - Same kind of Deep Agent, but its backend is `StagedBackend`: edits go to a
-  temporary staging folder, never the project. Up to 60 calls; skills `tdd`
+  temporary staging folder, never the project. It uses the same path rule,
+  and refuses any `.env` file and anything inside a `.git` folder. Up to 60 calls; skills `tdd`
   and `codebase-design`.
 - If the user rejected its last batch, that batch is in state (`rejected`)
   and is staged again before the engineer starts (`StagedBackend.restage`,
