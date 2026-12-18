@@ -41,6 +41,7 @@ by a demo; a live run backs it where a test can't reach the real API.
 | A batch file (`npm`, `npx`) runs only with arguments Windows can't re-parse as a shell line: letters, digits and `_ @ . , : / \ = + -`; any other argument, from the config or a model, is refused | batch-file tests (a real `.cmd` run; 11 refused characters); live `npm --version`, 2026-11-20 | D, 2026-11-20 |
 | An "ask" command pauses with the exact command line and runs only on approve; "auto" runs at once; a rejection runs nothing and doesn't use a round | approval flow tests over a fresh SQLite connection | D |
 | A command can't outlive its time limit (the whole process tree is killed), never sees nexus's secrets, and reports the files it changed | timeout test with a grandchild process; env test; git check test | D |
+| Ctrl+C stops a run while a command is running: it gets through within a fraction of a second, and the command's whole process tree is killed, not left running | interrupt test with a grandchild process | 2026-12-18 |
 | The tester's report has the result, unique compiler errors, failed tests from NUnit XML, changed files and the output tail; the full log is kept | summary tests; live compile of impact | D |
 | Unless both Langfuse keys and `LANGFUSE_BASE_URL` are set nothing is traced (so traces never fall back to Langfuse's cloud); with them, a run and every step inside it (orchestrator, specialists, model and tool calls) is one trace, and a run and its resumes share a session | tracing tests with an in-memory exporter; first live trace, 2026-10-07 | E |
 | nexus's secrets (its `.env` keys and tokens, any `ANTHROPIC_*`) are masked before a span leaves the process | masking test with a secret in a tool result; live trace searched for every secret | E |
@@ -65,13 +66,11 @@ by a demo; a live run backs it where a test can't reach the real API.
 ## Open defects (found 2026-12-18)
 
 A review on 2026-12-18 ran each case below against the code. Remove a row when
-its fix and test land. (The path defects, the tester's verdict and the
-cache-write price found in the same review are fixed: see the 2026-12-18 rows
-above.)
+its fix and test land. (The other defects found in the same review are fixed:
+see the 2026-12-18 rows above.)
 
 | Promise it breaks | What happens | Shown by |
 |---|---|---|
-| A run can be stopped | Ctrl+C while the tester's command runs is not seen until the command ends, and the command is left to run to its end | a simulated interrupt during `commands._run_one` |
 | A rejected batch is kept for the next engineer | It is kept past the end of its request: a later, unrelated follow-up that sends the engineer gets the rejected change staged again. Needs the user's decision (it changes the 2026-11-20 rule) | scripted run: reject, finish, follow-up |
 
 ## Slice F: the first real task (done)

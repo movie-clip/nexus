@@ -345,6 +345,27 @@ def test_timeout_kills_the_whole_process_tree(config, project, tmp_path):
     assert "TIMED OUT after 1 s" in commands.summarize(cmd, outcome, [])
 
 
+def test_ctrl_c_gets_through_at_once_and_stops_the_whole_process_tree(config, project, tmp_path):
+    """Ctrl+C used to wait until the command ended by itself, and the command,
+    started in its own process group, never got it at all."""
+    import _thread
+    import threading
+
+    cmd = prep(config, project, tmp_path, mode="hang")
+    cmd = Prepared(**{**cmd.__dict__, "timeout": 8})
+    ctrl_c = threading.Timer(0.5, _thread.interrupt_main)  # what Ctrl+C does to Python
+    start = time.monotonic()
+    ctrl_c.start()
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            commands.run_prepared(cmd)
+    finally:
+        ctrl_c.cancel()
+    assert time.monotonic() - start < 4
+    time.sleep(2.5)  # the grandchild would have written its marker by now
+    assert not (project / "marker.txt").exists()
+
+
 def test_steps_stop_at_the_first_failure(tmp_path, project):
     body = """\
         [commands.two]

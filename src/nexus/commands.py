@@ -41,6 +41,7 @@ output goes to a log file under ``runs/logs/``; the tester's report carries a
 short summary.
 """
 
+import contextlib
 import hashlib
 import os
 import re
@@ -67,6 +68,7 @@ PLACEHOLDER = re.compile(r"\{(\w+)\}")
 COMMAND_NAME = r"[a-z0-9][a-z0-9-]*"
 BATCH_SUFFIXES = (".bat", ".cmd")
 BATCH_SAFE = re.compile(r"[A-Za-z0-9_@.,:/\\=+-]+")  # see _check_batch_args
+WAIT_SLICE = 0.2  # seconds between looks for Ctrl+C while a command runs
 
 Arg = str | list[str]
 
@@ -355,20 +357,32 @@ def _run_one(argv: list[str], cwd: str, env: dict, log, remaining: float) -> int
         creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if windows else 0,
         start_new_session=not windows,
     )
+    # Wait in short slices: on Windows one long wait holds Ctrl+C back until the
+    # command ends. And the command, in its own process group, never gets the
+    # Ctrl+C itself, so whatever ends the wait early stops its whole tree.
+    deadline = time.monotonic() + remaining
     try:
-        return proc.wait(timeout=remaining)
-    except subprocess.TimeoutExpired:
+        while (left := deadline - time.monotonic()) > 0:
+            try:
+                return proc.wait(timeout=min(left, WAIT_SLICE))
+            except subprocess.TimeoutExpired:
+                continue
+    except BaseException:  # Ctrl+C included
         _kill_tree(proc)
-        return None
+        raise
+    _kill_tree(proc)  # out of time
+    return None
 
 
 def _kill_tree(proc: subprocess.Popen) -> None:
+    """Stop the command and everything it started. Safe if it has already ended."""
     if sys.platform == "win32":
         subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True)
     else:
         import signal
 
-        os.killpg(proc.pid, signal.SIGKILL)
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(proc.pid, signal.SIGKILL)
     proc.wait()
 
 

@@ -191,9 +191,10 @@ filter = { pattern = "[A-Za-z_][A-Za-z0-9_.]*", description = "..." }
   defaults.
 - The command runs without any variable named in nexus's `.env` (and without
   any `ANTHROPIC_*` variable) in its environment, with no input,
-  and its whole process tree is killed at the time limit. A command's failure
-  is its result: it is never retried. If nexus itself dies while a command
-  runs, `nexus.resume` runs the approved command again.
+  and its whole process tree is killed at the time limit, or when you stop
+  nexus with Ctrl+C. A command's failure is its result: it is never retried.
+  If nexus stops or dies while a command runs, `nexus.resume` runs the
+  approved command again.
 - The full output goes to `runs/logs/<thread>/<n>-<command>.log`. The report
   carries the result, unique compiler errors (`error CS0103: ...`), failed
   tests from an NUnit results file (`{results_file}`, written outside the
