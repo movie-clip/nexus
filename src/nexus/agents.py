@@ -18,6 +18,7 @@ from langchain.agents.middleware import (
     ToolCallRequest,
 )
 from langchain_core.callbacks import get_usage_metadata_callback
+from langchain_core.exceptions import ModelRefusalError
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import HumanMessage, ToolMessage
 
@@ -275,26 +276,39 @@ def run_agent(agent, message: str, limit: StepLimit) -> tuple[str, float]:
     hit its step limit, or its last reply ended early (cut off at the output
     limit, declined by a safety classifier, or empty), the text says so: the
     report may be incomplete, and whoever reads it must know.
+
+    A declined reply reaches here as ``ModelRefusalError``, which Deep Agents
+    raises for one (its ``ModelRefusalMiddleware``). It becomes the report, so
+    the run goes on (the user's decision, 2026-12-18): retrying a declined
+    request is unlikely to succeed, and a failed run takes no follow-up. What
+    the agent did before it was declined still counts: its cost, and for the
+    engineer the files it had staged.
     """
+    declined = False
     with get_usage_metadata_callback() as usage:
-        result = agent.invoke({"messages": [{"role": "user", "content": message}]})
-    last = result["messages"][-1]
+        try:
+            last = agent.invoke({"messages": [{"role": "user", "content": message}]})["messages"][
+                -1
+            ]
+        except ModelRefusalError as exc:
+            declined, last = True, exc.raw_message
+    text = last.text if last is not None else ""
+    metadata = getattr(last, "response_metadata", None) or {}
     notes = []
     if limit.reached:
         notes.append(
             f"(Stopped at the step limit of {limit.max_calls} model calls; "
             "this report may be incomplete.)"
         )
-    metadata = getattr(last, "response_metadata", None) or {}
-    stop_reason = metadata.get("stop_reason")
-    if stop_reason == "max_tokens":
+    if declined:
+        category = (metadata.get("stop_details") or {}).get("category")
+        why = f"refusal: {category}" if category else "refusal"
+        log.warning("the model declined to continue (%s)", why)
+        notes.append(f"(The model declined to continue ({why}); this report is incomplete.)")
+    elif metadata.get("stop_reason") == "max_tokens":
         notes.append(
             "(The reply was cut off at the model's output limit; this report is incomplete.)"
         )
-    elif stop_reason == "refusal":
-        category = (metadata.get("stop_details") or {}).get("category")
-        why = f"refusal: {category}" if category else "refusal"
-        notes.append(f"(The model declined to continue ({why}); this report is incomplete.)")
-    elif not last.text.strip():
+    elif not text.strip():
         notes.append("(The agent ended without a report.)")
-    return "\n\n".join([last.text, *notes]).strip(), cost_usd(usage.usage_metadata)
+    return "\n\n".join([text, *notes]).strip(), cost_usd(usage.usage_metadata)

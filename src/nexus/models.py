@@ -78,8 +78,11 @@ DATE_SUFFIX = re.compile(r"-\d{8}$")
 UNKNOWN_PRICE = max(PRICES.values(), key=lambda p: p.output)
 
 
-def make_model(model: str = DEFAULT_MODEL, effort: str = "medium") -> ChatAnthropic:
+def make_model(model: str = DEFAULT_MODEL, effort: str = "medium", **client: Any) -> ChatAnthropic:
     """A ChatAnthropic client with nexus defaults.
+
+    ``client``: more ``ChatAnthropic`` options for how it connects (tests give
+    it a fake HTTP connection); nexus's own callers pass none.
 
     * ``effort`` is set explicitly. Opus 5.5 can't turn thinking off, and
       Sonnet 5.5 only with ``thinking: {"type": "between_tools"}`` (nexus
@@ -95,6 +98,7 @@ def make_model(model: str = DEFAULT_MODEL, effort: str = "medium") -> ChatAnthro
         effort=effort,
         betas=["server-side-fallback-2026-07-01"],
         model_kwargs={"fallbacks": "default"},
+        **client,
     )
 
 

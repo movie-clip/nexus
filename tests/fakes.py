@@ -1,10 +1,61 @@
 """Scripted stand-ins for Claude: no API calls, no cost."""
 
+import json
+
+import anthropic
+import httpx2
+from langchain_anthropic import ChatAnthropic
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage
 from langchain_core.runnables import RunnableLambda
 
+from nexus.models import make_model
+
 MODEL = "claude-opus-5-5"
+
+
+def claude_replying(*bodies: dict) -> ChatAnthropic:
+    """nexus's real Claude client over a fake HTTP connection: each call gets
+    the next Messages API response body. For behaviour that depends on how the
+    libraries read a real response, which a scripted message can't show.
+    The requests it sent are in ``.sent`` on the returned model's client.
+    """
+    replies = list(bodies)
+
+    def respond(request: httpx2.Request) -> httpx2.Response:
+        json.loads(request.content)  # a real request body, or this raises
+        return httpx2.Response(200, json=replies.pop(0))
+
+    client = anthropic.DefaultHttpxClient(transport=httpx2.MockTransport(respond))
+    return make_model(api_key="test-key", http_client=client, max_retries=0)
+
+
+def api_reply(content: list[dict], stop_reason: str = "end_turn", **fields) -> dict:
+    """A Messages API response body."""
+    return {
+        "id": "msg_test",
+        "type": "message",
+        "role": "assistant",
+        "model": "claude-sonnet-5-5",
+        "content": content,
+        "stop_reason": stop_reason,
+        "stop_details": None,
+        "usage": {"input_tokens": 412, "output_tokens": 0},
+        **fields,
+    }
+
+
+# The refusal in Anthropic's docs ("What a refusal looks like",
+# platform.claude.com/docs/en/build-with-claude/refusals-and-fallback).
+REFUSAL = api_reply(
+    [],
+    "refusal",
+    stop_details={
+        "type": "refusal",
+        "category": "cyber",
+        "explanation": "This request was declined because it could enable cyber harm.",
+    },
+)
 
 
 class ScriptedModel(GenericFakeChatModel):

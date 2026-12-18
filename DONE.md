@@ -53,6 +53,7 @@ by a demo; a live run backs it where a test can't reach the real API.
 | A malformed approval answer asks the question again; it never fails the run or gets replayed | malformed-answer tests for batches and commands | pre-F |
 | Each specialist has a model-call limit (set per role in code): the last call may not use tools and is told to write its report, a model that ignores that is stopped anyway, and the report says it was cut short | step-limit tests; live `tool_choice: none` call after tool use, 2026-10-07 | pre-F |
 | A specialist's report says so when its last reply was cut off at the output limit, declined (with the category), or empty | early-ending tests | 2026-11-20 |
+| A reply the model declined doesn't stop a specialist's step: it becomes the report (with what the model wrote before it), the calls made are paid for, the run goes on and the orchestrator is told; an engineer declined partway still offers what it staged. A decline in the orchestrator's own call stops the run at that step, naming the category | refusal tests: nexus's real Claude client over a fake HTTP connection, replying with the refusal from Anthropic's docs | 2026-12-18 |
 | Specialists can't start Deep Agents' sub-subagents (`task`), whose calls no limit would count: the tool is not offered and is refused if called | hidden-tool tests | pre-F |
 | Each request has a budget (`--budget`): the orchestrator sees spent and left, and once it is spent only "finish" is offered | budget tests; CLI flag test | pre-F |
 | Every model call is priced and logged as it ends (`model call 7 (scout): $0.03, run so far $0.41`); a failed run shows what the attempt spent, the failed step included, and an interrupted one logs it | cost meter tests | pre-F |
@@ -68,16 +69,8 @@ by a demo; a live run backs it where a test can't reach the real API.
 
 ## Open defects
 
-List a defect here when one is found, and remove it when its fix and test
-land.
-
-- **A declined reply stops the run** (since the library upgrade of 2026-12-18).
-  Deep Agents 0.7.33 and `langchain-anthropic` 1.7.11 raise `ModelRefusalError`
-  when the model declines, so a specialist's or the orchestrator's step fails
-  with that error instead of ending with a report that says "declined". The
-  "declined (with the category)" part of the early-ending row above no longer
-  holds for a real model; its test uses a scripted reply the libraries don't
-  inspect. Which behaviour nexus should have is the user's decision, pending.
+None known. List a defect here when one is found, and remove it when its fix
+and test land.
 
 ## Slice F: the first real task (done)
 

@@ -182,11 +182,7 @@ def test_a_reply_cut_off_at_the_output_limit_says_so(project):
     )
 
 
-def test_a_declined_reply_says_so(project):
-    details = {"type": "refusal", "category": "cyber", "explanation": "x"}
-    text = report_of(project, ended("", "refusal", stop_details=details))
-    assert text == "(The model declined to continue (refusal: cyber); this report is incomplete.)"
-    assert "refusal)" in report_of(project, ended("", "refusal"))  # no category given
+# A declined reply: tests/test_refusals.py.
 
 
 def test_an_empty_reply_says_so(project):
