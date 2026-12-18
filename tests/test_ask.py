@@ -2,6 +2,7 @@
 
 import inspect
 import logging
+import sys
 
 import pytest
 from langchain_core.messages import ToolMessage
@@ -13,6 +14,7 @@ from nexus.models import PRICES, UNKNOWN_PRICE, cost_usd
 from nexus.pipelines import ask
 from nexus.run import run_pipeline
 from tests.fakes import MODEL, final, scripted, tool_call
+from tests.paths import link_folder, spellings
 
 
 def run_agent(project, model):
@@ -100,6 +102,46 @@ def test_env_files_are_unreadable(project, path):
     (sub / ".env.local").write_text("SECRET=hunter2\n")
     messages = run_agent(project, scripted(tool_call("read_file", file_path=path), final("x")))
     assert tool_results(messages)[0] == f"Error: permission denied for read on {path}"
+
+
+def test_env_is_unreadable_under_every_name_windows_opens_it_by(project):
+    """`.env::$DATA`, `.env ` and the short name `ENV~1` all open `.env`; a rule
+    that only looks at the spelling lets them through."""
+    names = spellings(project / ".env")
+    for name in names:
+        for call in (
+            tool_call("read_file", file_path=f"/{name}"),
+            tool_call("grep", pattern="hunter2", path=f"/{name}"),
+        ):
+            result = tool_results(run_agent(project, scripted(call, final("x"))))[0]
+            assert "hunter2" not in result, name
+            # Refused by the permission rule, by the path rule, or as a secrets file.
+            assert (
+                "permission denied" in result
+                or "plain path" in result
+                or ("'/.env' is a secrets file" in result)
+            ), (name, result)
+    if sys.platform == "win32":
+        assert len(names) >= 4
+
+
+def test_a_folder_that_leads_outside_the_project_is_a_tool_error(project, tmp_path):
+    """A junction or symlink inside the project must not be a way out, and
+    following one must not fail the run."""
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    (outside / "private.txt").write_text("hunter2\n")
+    link_folder(project / "link", outside)
+    for call in (
+        tool_call("read_file", file_path="/link/private.txt"),
+        tool_call("ls", path="/link"),
+        tool_call("grep", pattern="hunter2", path="/link"),
+        tool_call("glob", pattern="*.txt", path="/link"),
+    ):
+        result = tool_results(run_agent(project, scripted(call, final("x"))))[0]
+        path = call.tool_calls[0]["args"].get("file_path", "/link")
+        # Deep Agents puts "Error: " before some tools' errors and not others.
+        assert result.removeprefix("Error: ") == f"'{path}' leads outside the project"
 
 
 def test_project_agents_md_is_loaded_as_memory(project):

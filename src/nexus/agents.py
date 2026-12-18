@@ -22,6 +22,7 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import HumanMessage, ToolMessage
 
 from nexus.models import cost_usd
+from nexus.project_fs import ProjectFiles
 from nexus.staging import StagedBackend
 
 log = logging.getLogger("nexus.agents")
@@ -187,19 +188,20 @@ def read_only_agent(
     """A Deep Agent that can explore ``project`` but not change it, in at most
     ``limit.max_calls`` model calls.
 
-    * the backend is rooted at the project, with path traversal blocked;
+    * the backend is ``ProjectFiles``: read-only, and it judges the real file
+      a path means, so no spelling or link reaches outside the project;
     * write tools are not offered, and every write is denied by permission
       anyway;
     * it can't start sub-subagents (Deep Agents' ``task`` helper is taken away);
     * there is no shell tool (Deep Agents only adds one for sandbox backends);
-    * ``.env`` files are unreadable;
+    * ``.env`` files are unreadable, under any name that opens them;
     * Deep Agents' own files stay in memory (``SCRATCH``);
     * ``skills``, a shelf from ``skill_shelf``, is shown at ``SKILLS_MOUNT``.
     """
     return create_deep_agent(
         model=model,
         system_prompt=system_prompt,
-        backend=with_scratch(FilesystemBackend(root_dir=project, virtual_mode=True), skills),
+        backend=with_scratch(ProjectFiles(project), skills),
         permissions=READ_ONLY_PERMISSIONS + NO_SECRETS_PERMISSIONS,
         middleware=[HideTools(WRITE_TOOLS | {SUBAGENT_TOOL}), *limit.middleware()],
         memory=MEMORY_FILES,
