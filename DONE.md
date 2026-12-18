@@ -27,6 +27,7 @@ by a demo; a live run backs it where a test can't reach the real API.
 | The round cap holds: with no rounds left, only "finish" is offered (verified against the live API) | round-cap tests; live schema call | B |
 | On the same question the team matches the single agent's answer quality at lower cost (live: $0.22 vs $0.34, both correct) | live comparison, 2026-10-07 | B |
 | A failed run resumes from the failed step; finished steps are not run again | resume test counting node calls | C |
+| A specialist that failed partway starts over when the run is resumed: it sees its brief and none of its earlier steps, the engineer's report and batch come from that one attempt, and a saved run holds no steps from inside an agent | specialist resume tests (engineer, scout, reviewer; scripted model that fails on its second call) | 2026-12-18 |
 | `run` refuses a thread id that already exists; only `resume` continues one | existing-thread test | C |
 | The engineer's edits are staged, never written directly; the run pauses with one diff for the whole batch | engineer flow tests; live run on impact (project untouched while paused) | C |
 | Approve applies the batch from a new process; reject writes nothing and passes the note on | approve/reject tests over a fresh SQLite connection; live reject | C |
@@ -76,13 +77,6 @@ land.
   "declined (with the category)" part of the early-ending row above no longer
   holds for a real model; its test uses a scripted reply the libraries don't
   inspect. Which behaviour nexus should have is the user's decision, pending.
-- **A specialist that fails partway and is resumed continues a conversation
-  whose side state is gone** (found 2026-12-18, reproduced with scripted
-  models). The agent's steps are saved inside the run, so on resume it sees
-  its earlier tool calls, but the engineer's staging folder is new: its report
-  can name files that are not in the batch offered for approval. The step
-  limit also starts again from zero. Fix planned: specialists start over on
-  resume (the user's decision, 2026-12-18).
 
 ## Slice F: the first real task (done)
 

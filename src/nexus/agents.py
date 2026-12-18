@@ -45,6 +45,15 @@ MEMORY_FILES = ["/AGENTS.md", "/CLAUDE.md"]
 SCRATCH = "/.nexus-scratch/"
 
 
+# A specialist doesn't save its own steps with the run (LangGraph's "stateless"
+# subgraph, ``checkpointer=False``). By default an agent called inside a
+# pipeline step inherits the run's checkpointer, and a step resumed after a
+# failure continues the agent's saved conversation. What the agent built up
+# outside that conversation is gone by then (the engineer's staged files, the
+# step count), so its report would describe work that no longer exists. Without
+# saved steps a resumed step runs from its brief again, and is paid for again.
+NO_SAVED_STEPS = False
+
 # Agent Skills nexus ships (see skills/README.md). An agent is given a shelf:
 # a temporary folder with copies of only its own skills, shown at SKILLS_MOUNT
 # and read-only. Deep Agents lists every skill in the folder it is given, so a
@@ -196,7 +205,9 @@ def read_only_agent(
     * there is no shell tool (Deep Agents only adds one for sandbox backends);
     * ``.env`` files are unreadable, under any name that opens them;
     * Deep Agents' own files stay in memory (``SCRATCH``);
-    * ``skills``, a shelf from ``skill_shelf``, is shown at ``SKILLS_MOUNT``.
+    * ``skills``, a shelf from ``skill_shelf``, is shown at ``SKILLS_MOUNT``;
+    * its steps are not saved with the run (``NO_SAVED_STEPS``): after a
+      failure it starts over.
     """
     return create_deep_agent(
         model=model,
@@ -206,6 +217,7 @@ def read_only_agent(
         middleware=[HideTools(WRITE_TOOLS | {SUBAGENT_TOOL}), *limit.middleware()],
         memory=MEMORY_FILES,
         name=name,
+        checkpointer=NO_SAVED_STEPS,
         **skill_options(skills),
     )
 
@@ -237,7 +249,9 @@ def staged_engineer(
     no shell, and can't start sub-subagents. Deep Agents' own files stay in memory
     (``SCRATCH``), so they never join the batch. ``skills``, a shelf from
     ``skill_shelf``, is shown at ``SKILLS_MOUNT``, read-only and outside the
-    batch. Returns ``(agent, backend)``.
+    batch. Its steps are not saved with the run (``NO_SAVED_STEPS``): after a
+    failure it starts over, with an empty staging folder. Returns
+    ``(agent, backend)``.
     """
     backend = StagedBackend(project, staging_dir)
     agent = create_deep_agent(
@@ -248,6 +262,7 @@ def staged_engineer(
         middleware=[HideTools(frozenset({SUBAGENT_TOOL})), *limit.middleware()],
         memory=MEMORY_FILES,
         name="engineer",
+        checkpointer=NO_SAVED_STEPS,
         **skill_options(skills),
     )
     return agent, backend

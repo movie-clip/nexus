@@ -30,6 +30,25 @@ def scripted(*steps: AIMessage) -> ScriptedModel:
     return model
 
 
+class FailingModel(ScriptedModel):
+    """A scripted model whose call number ``fail_on`` raises, as an API error would."""
+
+    fail_on: int = 0
+    calls: int = 0
+
+    def _generate(self, messages, *args, **kwargs):
+        self.calls += 1
+        if self.calls == self.fail_on:
+            raise RuntimeError("injected API failure")
+        return super()._generate(messages, *args, **kwargs)
+
+
+def failing(*steps: AIMessage, fail_on: int) -> FailingModel:
+    model = FailingModel(messages=iter(steps), fail_on=fail_on)
+    model.seen_tools, model.seen_tool_choice, model.seen_prompts = [], [], []
+    return model
+
+
 def tool_call(name: str, **args) -> AIMessage:
     return AIMessage(content="", tool_calls=[{"name": name, "args": args, "id": f"call-{name}"}])
 

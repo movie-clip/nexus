@@ -77,6 +77,9 @@ request -> orchestrator -+- scout -----------------------------------+
   "write EditMode tests for the crate pipeline and run them").
 - Every run is saved in `runs/nexus.sqlite` (git-ignored), so a paused or
   failed run continues later from a new terminal with `nexus.resume`.
+  A failed run continues at the step that failed, and that step runs whole
+  again: a specialist that failed partway starts over from its brief (and is
+  paid for again), so its report and its batch always describe one attempt.
   To read a run again without running anything (its answer, the diff or
   command it is waiting on, or the step it stopped at and why):
 
@@ -308,6 +311,11 @@ Rules:
 - Nodes that call a model, or run a command, get **no** retry policy: a rerun
   would repeat paid work or a side effect. The Anthropic SDK already retries
   each API call, and `nexus.resume` reruns a failed step when you ask.
+- A Deep Agent called inside a node is built with `checkpointer=False`
+  (`NO_SAVED_STEPS` in `agents.py`), so the run saves the node's result and
+  not the agent's own steps. Otherwise a resumed node continues the agent's
+  saved conversation, while what the agent built up outside it (staged files,
+  a step count) is gone.
 - Model "try again" decisions as a route capped with `retry_update`.
 - Keep state small: store large data as files and keep only their paths in
   state. Never put secrets in state.
