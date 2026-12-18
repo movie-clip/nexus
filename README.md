@@ -21,6 +21,10 @@ uv run python -m nexus "how does the character controller handle jumping?" --pro
 
 The answer is printed as Markdown; progress, the thread id and the run's cost
 in US dollars go to stderr. `--json` prints the full result instead.
+Both streams are UTF-8, also when piped or redirected. If arrows or accents
+come out garbled when you pipe nexus into another PowerShell command,
+PowerShell is reading them in its own code page: run
+`[Console]::OutputEncoding = [Text.Encoding]::UTF8` first.
 
 By default a **team** answers (`pipelines/team.py`):
 

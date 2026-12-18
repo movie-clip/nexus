@@ -19,10 +19,11 @@ import sys
 
 from nexus.__main__ import show
 from nexus.errors import InputError
-from nexus.run import load_env, log_handler, open_runs_db, resume_pipeline
+from nexus.run import load_env, log_handler, open_runs_db, resume_pipeline, utf8_output
 
 
 def main(argv: list[str] | None = None) -> int:
+    utf8_output()  # first: argparse's own messages can quote what was typed
     parser = argparse.ArgumentParser(
         prog="python -m nexus.resume",
         description=__doc__,

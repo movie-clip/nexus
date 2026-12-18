@@ -1,7 +1,9 @@
 """The commands a person types: `python -m nexus` and `python -m nexus.resume`,
 run in-process with scripted models (the team graph is swapped for one)."""
 
+import io
 import json
+import sys
 
 import pytest
 
@@ -174,3 +176,70 @@ def test_a_pipeline_without_follow_ups_offers_no_reply(cli, capsys):
 
     assert nexus_cli.show(RunResult("t", "completed", {"answer": "Hi."})) == 0
     assert "Reply:" not in capsys.readouterr().err
+
+
+# --- output that is piped or redirected --------------------------------------------
+
+
+def pipe_output(monkeypatch):
+    """Make stdout and stderr what Windows gives a program whose output is piped
+    or redirected: the console's code page, and an error for anything outside it.
+    Called inside a test (pytest puts its own streams back between a fixture and
+    the test). Returns a function that reads what was written, as UTF-8."""
+    streams = {}
+    for name in ("stdout", "stderr"):
+        streams[name] = io.TextIOWrapper(io.BytesIO(), encoding="cp1252", errors="strict")
+        monkeypatch.setattr(sys, name, streams[name])
+
+    def written(name: str) -> str:
+        streams[name].flush()
+        return streams[name].buffer.getvalue().decode("utf-8")
+
+    return written
+
+
+def test_an_answer_prints_whatever_characters_it_holds(cli, monkeypatch, project):
+    """`→` is not in cp1252: printing it to a pipe used to fail the command
+    after the run had finished and been paid for."""
+    use_team(monkeypatch, ScriptedOrchestrator(decide("finish", answer="Jump → higher ✓")))
+    written = pipe_output(monkeypatch)
+    assert run(project) == 0
+    assert written("stdout").strip() == "Jump → higher ✓"
+    assert "[completed] thread=t" in written("stderr")
+
+
+def test_a_resumed_run_prints_any_character_too(cli, monkeypatch, project):
+    orch = ScriptedOrchestrator(decide("finish", answer="One."), decide("finish", answer="Two →"))
+    use_team(monkeypatch, orch)
+    assert run(project) == 0
+    written = pipe_output(monkeypatch)
+    assert resume_cli.main(["--thread", "t", "--message", "again"]) == 0
+    assert written("stdout").split() == ["Two", "→"]
+
+
+def test_the_engine_cli_prints_as_utf8_too(monkeypatch, in_repo_root):
+    from nexus import run as run_cli
+
+    monkeypatch.setattr(run_cli, "load_env", lambda: None)
+    written = pipe_output(monkeypatch)
+    assert run_cli.main(["--pipeline", "smoke", "--thread", "utf8"]) == 0
+    assert (sys.stdout.encoding, sys.stderr.encoding) == ("utf-8", "utf-8")
+    assert json.loads(written("stdout"))["status"] == "completed"
+
+
+def test_a_refusal_that_quotes_what_was_typed_prints_too(cli, monkeypatch, capsys):
+    written = pipe_output(monkeypatch)
+    with pytest.raises(SystemExit):
+        resume_cli.main(["--thread", "t", "--decision", "→"])
+    assert "invalid choice: '→'" in written("stderr")
+
+
+def test_a_character_utf8_cannot_hold_prints_as_a_question_mark(monkeypatch):
+    """Half of a surrogate pair, as a model's reply cut mid-character can leave."""
+    from nexus.run import utf8_output
+
+    written = pipe_output(monkeypatch)
+    utf8_output()
+    print("half: \ud83d")
+    print("half: \ud83d", file=sys.stderr)
+    assert written("stdout").strip() == written("stderr").strip() == "half: ?"

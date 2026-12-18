@@ -19,7 +19,8 @@ plan it proposed: ``python -m nexus.resume --thread <id> --message "..."``.
 
 The answer is printed to stdout as Markdown; progress (including each routing
 decision), cost and the thread id go to stderr. ``--json`` prints the full run
-result instead. Exit codes are the same as ``nexus.run``.
+result instead. Both streams are UTF-8, also when piped or redirected. Exit
+codes are the same as ``nexus.run``.
 """
 
 import argparse
@@ -32,10 +33,11 @@ from typing import cast
 
 from nexus.errors import InputError
 from nexus.pipelines import ask, team
-from nexus.run import RunResult, load_env, log_handler, open_runs_db, run_pipeline
+from nexus.run import RunResult, load_env, log_handler, open_runs_db, run_pipeline, utf8_output
 
 
 def main(argv: list[str] | None = None) -> int:
+    utf8_output()  # first: argparse's own messages can quote what was typed
     parser = argparse.ArgumentParser(
         prog="python -m nexus",
         description=__doc__,

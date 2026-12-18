@@ -24,6 +24,7 @@ JSON. Exit codes:
 import argparse
 import importlib
 import importlib.util
+import io
 import json
 import logging
 import os
@@ -318,6 +319,19 @@ class OneLineRetries(logging.Filter):
         return True
 
 
+def utf8_output() -> None:
+    """Make stdout and stderr UTF-8, so printing never fails on a character.
+
+    When output is piped or redirected, Windows gives Python the console's
+    code page (cp1252 here), and printing an answer with a character outside
+    it (``→``) raises ``UnicodeEncodeError`` after the run has finished. A
+    character UTF-8 can't hold either (half of a surrogate pair) prints as ``?``.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        if isinstance(stream, io.TextIOWrapper):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+
+
 def log_handler() -> logging.Handler:
     handler = logging.StreamHandler(sys.stderr)
     handler.setFormatter(logging.Formatter("%(asctime)s %(name)s %(levelname)s %(message)s"))
@@ -336,6 +350,7 @@ def parse_sets(pairs: list[str]) -> dict[str, str]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    utf8_output()  # first: argparse's own messages can quote what was typed
     parser = argparse.ArgumentParser(
         prog="python -m nexus.run",
         description=__doc__,
