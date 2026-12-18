@@ -1,6 +1,10 @@
+import sys
+
 import pytest
 
+from nexus.project_fs import PathRefused
 from nexus.staging import Change, StagedBackend, apply_changes
+from tests.paths import link_folder, spellings
 
 CRLF_FILE = "class A {\r\n    int x = 1;\r\n}\r\n"
 
@@ -81,7 +85,7 @@ def test_unchanged_rewrite_is_not_a_change(backend):
 
 @pytest.mark.parametrize("path", ["/../outside.txt", "/src/../../outside.txt", "relative.txt"])
 def test_writes_outside_the_project_are_refused(backend, path, tmp_path):
-    assert backend.write(path, "x").error.startswith("Path traversal not allowed")
+    assert backend.write(path, "x").error.startswith("Error: Path traversal not allowed")
     assert not (tmp_path / "outside.txt").exists()
 
 
@@ -365,3 +369,122 @@ def test_a_restaged_change_is_dropped_by_writing_the_original_back(project, back
     again.restage(backend.changes())
     again.write("/src/A.cs", CRLF_FILE.replace("\r\n", "\n"))
     assert again.changes() == []
+
+
+# --- one rule for paths: the real file decides (nexus.project_fs) ----------------
+
+
+@pytest.fixture
+def guarded(project):
+    """A project with the two things no agent may change."""
+    (project / ".env").write_bytes(b"KEY=original\n")
+    (project / ".git" / "hooks").mkdir(parents=True)
+    (project / ".git" / "config").write_bytes(b"[core]\n")
+    return project
+
+
+def tree(root) -> dict[str, bytes]:
+    return {p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob("*") if p.is_file()}
+
+
+def test_a_drive_letter_path_writes_nothing_anywhere(backend, tmp_path):
+    """`/C:/x` joined to a folder is a path on drive C: it used to be written at
+    once, outside the project and outside the batch."""
+    target = tmp_path / "outside.txt"
+    target.write_bytes(b"mine\n")
+    virtual = "/" + target.as_posix()
+    wanted = (
+        f"Error: '{virtual}' is not a plain path: a name can't contain ':' or control characters"
+    )
+    assert backend.write(virtual, "x\n").error == wanted
+    assert backend.edit(virtual, "mine", "x").error == wanted
+    assert backend.delete(virtual).error == wanted
+    assert backend.read(virtual).error == wanted.removeprefix("Error: ")
+    assert target.read_bytes() == b"mine\n"
+    assert backend.changes() == []
+    with pytest.raises(PathRefused):
+        apply_changes(backend.root, [Change(virtual, "mine\n", "x\n")])
+    assert target.read_bytes() == b"mine\n"
+
+
+def test_secrets_and_git_cannot_be_changed_under_any_name(guarded, backend):
+    before = tree(guarded)
+    env_names = [".env", *spellings(guarded / ".env")]
+    git_names = [".git", *spellings(guarded / ".git")]
+    paths = [f"/{name}" for name in env_names]
+    paths += [f"/{name}/hooks/pre-commit" for name in git_names]
+    paths += [f"/{name}/config" for name in git_names]
+    paths += ["/sub/.git/hooks/pre-commit", "/sub/.env", "/sub/.env.local"]
+    for path in paths:
+        assert backend.write(path, "x\n").error, path
+        assert backend.edit(path, "original", "x").error, path
+        assert backend.delete(path).error, path
+        with pytest.raises(PathRefused):
+            apply_changes(guarded, [Change(path, None, "x\n")])
+    assert backend.changes() == []
+    assert tree(guarded) == before
+    assert backend.write("/.env", "x").error == (
+        "Error: '/.env' is a secrets file; agents may not open it"
+    )
+    assert backend.write("/.git/config", "x").error == (
+        "Error: '/.git/config' is inside a .git folder; agents may not change it"
+    )
+
+
+def test_a_secrets_file_cannot_be_read_under_any_name(guarded, backend):
+    for name in [".env", *spellings(guarded / ".env")]:
+        assert backend.read(f"/{name}").file_data is None, name
+        assert backend.download_files([f"/{name}"])[0].content is None, name
+
+
+def test_names_that_only_look_guarded_can_be_changed(guarded, backend):
+    for path in ["/.gitignore", "/.github/ci.yml", "/.envrc", "/src/app.env"]:
+        assert backend.write(path, "x\n").error is None, path
+    assert len(backend.changes()) == 4
+
+
+def test_a_link_out_of_the_project_cannot_be_written_through(project, backend, tmp_path):
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    link_folder(project / "link", outside)
+    assert backend.write("/link/new.txt", "x\n").error == (
+        "Error: '/link/new.txt' leads outside the project"
+    )
+    with pytest.raises(PathRefused):
+        apply_changes(project, [Change("/link/new.txt", None, "x\n")])
+    assert list(outside.iterdir()) == []
+
+
+def test_apply_refuses_the_whole_batch_before_writing_any_of_it(guarded):
+    batch = [
+        Change("/README.md", "hello\n", "bye\n"),
+        Change("/.git/hooks/pre-commit", None, "x\n"),
+    ]
+    with pytest.raises(PathRefused, match="inside a .git folder"):
+        apply_changes(guarded, batch)
+    assert (guarded / "README.md").read_bytes() == b"hello\n"
+
+
+def test_restage_skips_a_change_no_agent_may_make(guarded, backend):
+    batch = [Change("/.env", "KEY=original\n", "KEY=x\n"), Change("/README.md", "hello\n", "bye\n")]
+    assert backend.restage(batch) == (["/README.md"], ["/.env"])
+    assert backend.changes() == [Change("/README.md", "hello\n", "bye\n")]
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows file names ignore case")
+def test_one_file_named_two_ways_is_one_entry_with_every_edit(project, backend):
+    """Each spelling used to be its own entry over the same staged file, so
+    the second edit silently undid the first."""
+    assert backend.edit("/src/A.cs", "class A", "class B").error is None
+    assert backend.edit("/SRC/a.CS", "int x = 1;", "int x = 2;").error is None
+    assert backend.write("/New.txt", "one\n").error is None
+    assert backend.edit("/new.TXT", "one", "two").error is None
+    # Reads find the staged file under either spelling too.
+    assert backend.read("/NEW.TXT").file_data["content"] == "two\n"
+    assert backend.download_files(["/NEW.TXT"])[0].content == b"two\n"
+    assert backend.changes() == [
+        Change("/New.txt", None, "two\n"),
+        Change("/src/A.cs", CRLF_FILE, "class B {\r\n    int x = 2;\r\n}\r\n"),
+    ]
+    assert backend.delete("/NEW.txt").error is None
+    assert [change.path for change in backend.changes()] == ["/src/A.cs"]

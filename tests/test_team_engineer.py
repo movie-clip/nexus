@@ -158,6 +158,25 @@ def test_diff_marks_new_and_deleted_files():
         (("write_file", "/sub/.env"), "Error: permission denied for write on /sub/.env"),
         (("read_file", "/.env"), "Error: permission denied for read on /.env"),
         (("write_file", "/../escape.txt"), "Error: Path traversal not allowed: /../escape.txt"),
+        (
+            ("write_file", "/sub/.git/hooks/pre-commit"),
+            "Error: permission denied for write on /sub/.git/hooks/pre-commit",
+        ),
+        (
+            ("write_file", "/.git./hooks/pre-commit"),
+            "Error: '/.git./hooks/pre-commit' is not a plain path: "
+            "a name can't end with a dot or a space",
+        ),
+        (
+            ("write_file", "/.env::$DATA"),
+            "Error: '/.env::$DATA' is not a plain path: "
+            "a name can't contain ':' or control characters",
+        ),
+        (
+            ("read_file", "/.env::$DATA"),
+            "Error: '/.env::$DATA' is not a plain path: "
+            "a name can't contain ':' or control characters",
+        ),
     ],
 )
 def test_engineer_tool_limits(project, tmp_path, call, error):
@@ -178,6 +197,28 @@ def test_engineer_tool_limits(project, tmp_path, call, error):
     )
     out = agent.invoke({"messages": [{"role": "user", "content": "go"}]})
     assert [m.text for m in out["messages"] if isinstance(m, ToolMessage)] == [error]
+    assert backend.changes() == []
+
+
+def test_the_engineer_cannot_write_to_a_drive_path(project, tmp_path):
+    """`/C:/...` used to be written at once, anywhere on the PC, outside the batch."""
+    from langchain_core.messages import ToolMessage
+
+    from nexus.agents import StepLimit, staged_engineer
+
+    target = tmp_path / "escaped.txt"
+    path = "/" + target.as_posix()
+    agent, backend = staged_engineer(
+        str(project),
+        str(tmp_path / "stage"),
+        scripted(tool_call("write_file", file_path=path, content="x"), final("ok")),
+        "x",
+        StepLimit(5),
+    )
+    out = agent.invoke({"messages": [{"role": "user", "content": "go"}]})
+    (reply,) = [m.text for m in out["messages"] if isinstance(m, ToolMessage)]
+    assert reply.startswith("Error: ")
+    assert not target.exists()
     assert backend.changes() == []
 
 

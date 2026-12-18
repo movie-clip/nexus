@@ -211,7 +211,8 @@ def read_only_agent(
 
 
 ENGINEER_PERMISSIONS = [
-    FilesystemPermission(operations=["write"], paths=["/.git/**"], mode="deny"),
+    # Any .git folder: the project's own and those of repositories inside it.
+    FilesystemPermission(operations=["write"], paths=["/**/.git/**"], mode="deny"),
     FilesystemPermission(operations=["write"], paths=["/**/.env", "/**/.env.*"], mode="deny"),
     FilesystemPermission(operations=["write"], paths=[f"{SKILLS_MOUNT}**"], mode="deny"),
 ]
@@ -230,8 +231,10 @@ def staged_engineer(
 
     Its writes land in ``staging_dir`` (see ``nexus.staging``), never in the
     project; the caller collects them as one batch with ``backend.changes()``.
-    It cannot write inside ``.git`` or to ``.env`` files, cannot read ``.env``
-    files, has no shell, and can't start sub-subagents. Deep Agents' own files stay in memory
+    It cannot write inside a ``.git`` folder or to ``.env`` files, cannot read
+    ``.env`` files, and cannot name a file outside the project, under any
+    spelling (the backend judges the real file: ``nexus.project_fs``). It has
+    no shell, and can't start sub-subagents. Deep Agents' own files stay in memory
     (``SCRATCH``), so they never join the batch. ``skills``, a shelf from
     ``skill_shelf``, is shown at ``SKILLS_MOUNT``, read-only and outside the
     batch. Returns ``(agent, backend)``.

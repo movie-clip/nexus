@@ -94,6 +94,19 @@ def in_git(virtual: str) -> bool:
     return ".git" in (part.casefold() for part in PurePosixPath(virtual).parts)
 
 
+def refuse_secret(path: str) -> None:
+    """Raise ``PathRefused`` if this canonical path is a secrets file."""
+    if is_secret(path):
+        raise PathRefused(f"'{path}' is a secrets file; agents may not open it")
+
+
+def refuse_change(path: str) -> None:
+    """Raise ``PathRefused`` if no agent may change the file at this canonical path."""
+    refuse_secret(path)
+    if in_git(path):
+        raise PathRefused(f"'{path}' is inside a .git folder; agents may not change it")
+
+
 READ_ONLY = "Error: this agent can read the project but not change it"
 
 
@@ -107,8 +120,7 @@ class ProjectFiles(BackendProtocol):
     def readable(self, virtual: str) -> str:
         """The canonical path of something an agent may read, or ``PathRefused``."""
         _, path = locate(self.root, virtual)
-        if is_secret(path):
-            raise PathRefused(f"'{path}' is a secrets file; agents may not open it")
+        refuse_secret(path)
         return path
 
     # --- reads ----------------------------------------------------------------
@@ -124,8 +136,11 @@ class ProjectFiles(BackendProtocol):
         responses = []
         for given in paths:
             try:
-                path = self.readable(given)
+                _, path = locate(self.root, given)
             except PathRefused:
+                responses.append(FileDownloadResponse(path=given, error="invalid_path"))
+                continue
+            if is_secret(path):
                 responses.append(FileDownloadResponse(path=given, error="permission_denied"))
             else:
                 responses.extend(self.files.download_files([path]))

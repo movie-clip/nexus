@@ -148,8 +148,9 @@ def test_a_secrets_file_is_never_read_whatever_it_is_called(project):
         assert files.read(path).error, name
         assert files.grep("hunter2", path).matches is None, name
         assert files.download_files([path])[0].content is None, name
-        assert files.download_files([path])[0].error == "permission_denied", name
+        assert files.download_files([path])[0].error in ("permission_denied", "invalid_path")
     assert files.read("/.env").error == "'/.env' is a secrets file; agents may not open it"
+    assert files.download_files(["/.env"])[0].error == "permission_denied"
 
 
 @pytest.mark.parametrize("ripgrep", [True, False])
@@ -180,7 +181,7 @@ def test_paths_out_of_the_project_are_errors_not_exceptions(project, tmp_path):
     assert files.ls("/link").error == wanted
     assert files.glob("*", "/link").error == wanted
     assert files.grep("hunter2", "/link").error == wanted
-    assert files.download_files(["/link/private.txt"])[0].error == "permission_denied"
+    assert files.download_files(["/link/private.txt"])[0].error == "invalid_path"
 
 
 def test_nothing_can_be_written_through_it(project):

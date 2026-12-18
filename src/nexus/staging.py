@@ -21,10 +21,17 @@ one-line edit of a CRLF file into a whole-file change.
 
 Only UTF-8 text can be changed: for a file in another encoding, or a binary
 file, ``write_file``, ``edit_file`` and ``delete`` return an error.
+
+Paths follow the one rule in ``nexus.project_fs``: the real file a path means
+decides. A change is refused when that file is outside the project, is a
+secrets file, or is inside a ``.git`` folder, under any spelling; and a file
+has one entry in the batch however the agent spells its name. ``apply_changes``
+checks every path again before it writes anything.
 """
 
 import contextlib
 import difflib
+import os
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
@@ -43,6 +50,8 @@ from deepagents.backends.protocol import (
 )
 from deepagents.backends.utils import perform_string_replacement
 
+from nexus.project_fs import PathRefused, ProjectFiles, locate, real_root, refuse_change
+
 
 @dataclass(frozen=True)
 class Change:
@@ -55,39 +64,57 @@ class Change:
 
 class StagedBackend(BackendProtocol):
     def __init__(self, project: str | Path, staging_dir: str | Path) -> None:
-        self.root = Path(project).resolve()
+        self.root = real_root(project)
         self.stage_root = Path(staging_dir).resolve()
-        self.base = FilesystemBackend(root_dir=self.root, virtual_mode=True)
+        self.base = ProjectFiles(self.root)  # reads of the project; refuses secrets files
         self.stage = FilesystemBackend(root_dir=self.stage_root, virtual_mode=True)
-        self.touched: set[str] = set()  # staged writes and edits
+        self.touched: set[str] = set()  # staged writes and edits, by canonical path
         self.deleted: set[str] = set()
+        # The batch's name for each file it holds, by its name with case folded
+        # where file names ignore case: `/New.cs` and `/new.cs` are one file there.
+        self._names: dict[str, str] = {}
 
     # --- paths ----------------------------------------------------------------
 
-    def _rel(self, file_path: str) -> PurePosixPath:
-        path = PurePosixPath(file_path.replace("\\", "/"))
-        if not path.is_absolute() or ".." in path.parts or "~" in path.parts:
-            raise ValueError(f"Path traversal not allowed: {file_path}")
-        return path.relative_to("/")
+    def _name(self, file_path: str) -> str:
+        """The one canonical path of the file an agent named, or ``PathRefused``."""
+        _, path = locate(self.root, file_path)
+        return self._names.get(os.path.normcase(path), path)
 
-    def _project_file(self, file_path: str) -> Path:
-        return self.root / self._rel(file_path)
+    def _changeable(self, file_path: str) -> str:
+        """``_name`` for a file the agent wants to change; ``PathRefused`` if it may not."""
+        path = self._name(file_path)
+        refuse_change(path)
+        return self._names.setdefault(os.path.normcase(path), path)
 
-    def _staged_file(self, file_path: str) -> Path:
-        return self.stage_root / self._rel(file_path)
+    def _project_file(self, path: str) -> Path:
+        """The project's file for a canonical path."""
+        return self.root.joinpath(*PurePosixPath(path).parts[1:])
+
+    def _staged_file(self, path: str) -> Path:
+        return self.stage_root.joinpath(*PurePosixPath(path).parts[1:])
 
     # --- reads: staged version first ------------------------------------------
 
     def read(self, file_path: str, offset: int = 0, limit: int = 2000) -> ReadResult:
-        if file_path in self.deleted:
-            return ReadResult(error=f"File '{file_path}' not found")
-        if file_path in self.touched:
-            return self.stage.read(file_path, offset, limit)
-        return self.base.read(file_path, offset, limit)
+        try:
+            path = self._name(file_path)
+        except PathRefused as exc:
+            return ReadResult(error=str(exc))
+        if path in self.deleted:
+            return ReadResult(error=f"File '{path}' not found")
+        if path in self.touched:
+            return self.stage.read(path, offset, limit)
+        return self.base.read(path, offset, limit)
 
     def download_files(self, paths: list[str]) -> list[FileDownloadResponse]:
         responses = []
-        for path in paths:
+        for given in paths:
+            try:
+                path = self._name(given)
+            except PathRefused:
+                responses.append(FileDownloadResponse(path=given, error="invalid_path"))
+                continue
             if path in self.deleted:
                 responses.append(FileDownloadResponse(path=path, error="file_not_found"))
             elif path in self.touched:
@@ -116,59 +143,65 @@ class StagedBackend(BackendProtocol):
 
     def write(self, file_path: str, content: str) -> WriteResult:
         try:
-            target = self._staged_file(file_path)
-        except ValueError as exc:
-            return WriteResult(error=str(exc))
+            path = self._changeable(file_path)
+        except PathRefused as exc:
+            return WriteResult(error=f"Error: {exc}")
         try:
-            current = self._current_text(file_path)
+            current = self._current_text(path)
         except UnicodeDecodeError:
-            return WriteResult(error=_not_text(file_path))
+            return WriteResult(error=_not_text(path))
         if current is not None:
             text = restore_endings(current, _to_lf(content))
         else:
-            text = _with_ending(_to_lf(content), self._ending_for(file_path))
-        self._put(target, text)
-        self.deleted.discard(file_path)
-        self.touched.add(file_path)
-        return WriteResult(path=file_path)
+            text = _with_ending(_to_lf(content), self._ending_for(path))
+        self._put(self._staged_file(path), text)
+        self.deleted.discard(path)
+        self.touched.add(path)
+        return WriteResult(path=path)
 
     def edit(
         self, file_path: str, old_string: str, new_string: str, replace_all: bool = False
     ) -> EditResult:
         try:
-            current = self._current_text(file_path)
+            path = self._changeable(file_path)
+        except PathRefused as exc:
+            return EditResult(error=f"Error: {exc}")
+        try:
+            current = self._current_text(path)
         except UnicodeDecodeError:
-            return EditResult(error=_not_text(file_path))
+            return EditResult(error=_not_text(path))
         if current is None:
-            return EditResult(error=f"Error: File '{file_path}' not found")
+            return EditResult(error=f"Error: File '{path}' not found")
         result = perform_string_replacement(
             _to_lf(current), _to_lf(old_string), _to_lf(new_string), replace_all
         )
         if isinstance(result, str):
             return EditResult(error=result)
         new_text, occurrences = result
-        self._put(self._staged_file(file_path), restore_endings(current, new_text))
-        self.touched.add(file_path)
-        return EditResult(path=file_path, occurrences=int(occurrences))
+        self._put(self._staged_file(path), restore_endings(current, new_text))
+        self.touched.add(path)
+        return EditResult(path=path, occurrences=int(occurrences))
 
     def delete(self, file_path: str) -> DeleteResult:
         try:
-            exists_in_project = self._project_file(file_path).is_file()
-        except ValueError as exc:
-            return DeleteResult(error=str(exc))
-        if self._project_file(file_path).is_dir():
-            return DeleteResult(error=f"Error: '{file_path}' is a directory; delete its files")
-        if not exists_in_project and file_path not in self.touched:
-            return DeleteResult(error=f"Error: '{file_path}' not found")
+            path = self._changeable(file_path)
+        except PathRefused as exc:
+            return DeleteResult(error=f"Error: {exc}")
+        target = self._project_file(path)
+        if target.is_dir():
+            return DeleteResult(error=f"Error: '{path}' is a directory; delete its files")
+        exists_in_project = target.is_file()
+        if not exists_in_project and path not in self.touched:
+            return DeleteResult(error=f"Error: '{path}' not found")
         try:
-            _read_raw(self._project_file(file_path))  # the batch records the deleted text
+            _read_raw(target)  # the batch records the deleted text
         except UnicodeDecodeError:
-            return DeleteResult(error=_not_text(file_path))
-        self.touched.discard(file_path)
-        self._staged_file(file_path).unlink(missing_ok=True)
+            return DeleteResult(error=_not_text(path))
+        self.touched.discard(path)
+        self._staged_file(path).unlink(missing_ok=True)
         if exists_in_project:
-            self.deleted.add(file_path)
-        return DeleteResult(path=file_path)
+            self.deleted.add(path)
+        return DeleteResult(path=path)
 
     def upload_files(self, files: list[tuple[str, bytes]]) -> list[FileUploadResponse]:
         return [FileUploadResponse(path=path, error="permission_denied") for path, _ in files]
@@ -189,46 +222,43 @@ class StagedBackend(BackendProtocol):
         agent revises it instead of making it anew.
 
         A change is staged only if the project's file still holds its
-        ``before`` text. Returns (staged paths, skipped paths).
+        ``before`` text (and is a file an agent may change). Returns (staged
+        paths, skipped paths).
         """
         staged, skipped = [], []
         for change in batch:
             try:
-                unchanged = _read_raw(self._project_file(change.path)) == change.before
-            except UnicodeDecodeError:
-                unchanged = False
+                path = self._changeable(change.path)
+                unchanged = _read_raw(self._project_file(path)) == change.before
+            except (PathRefused, UnicodeDecodeError):
+                skipped.append(change.path)
+                continue
             if not unchanged:
                 skipped.append(change.path)
                 continue
             if change.after is None:
-                self.deleted.add(change.path)
+                self.deleted.add(path)
             else:
-                self._put(self._staged_file(change.path), change.after)
-                self.touched.add(change.path)
-            staged.append(change.path)
+                self._put(self._staged_file(path), change.after)
+                self.touched.add(path)
+            staged.append(path)
         return staged, skipped
 
     # --- helpers --------------------------------------------------------------
 
-    def _current_text(self, file_path: str) -> str | None:
-        if file_path in self.deleted:
+    def _current_text(self, path: str) -> str | None:
+        if path in self.deleted:
             return None
-        try:
-            source = (
-                self._staged_file(file_path)
-                if file_path in self.touched
-                else self._project_file(file_path)
-            )
-        except ValueError:
-            return None
-        return _read_raw(source)
+        return _read_raw(
+            self._staged_file(path) if path in self.touched else self._project_file(path)
+        )
 
-    def _ending_for(self, file_path: str) -> str:
+    def _ending_for(self, path: str) -> str:
         """The line ending for a new file: a neighbour's with the same extension, else LF."""
-        folder = self._project_file(file_path).parent
+        folder = self._project_file(path).parent
         if folder.is_dir():
             for sibling in sorted(folder.iterdir()):
-                if sibling.is_file() and sibling.suffix == Path(file_path).suffix:
+                if sibling.is_file() and sibling.suffix == PurePosixPath(path).suffix:
                     try:
                         text = _read_raw(sibling)
                     except UnicodeDecodeError:
@@ -253,9 +283,17 @@ def apply_changes(project: str | Path, batch: list[Change]) -> tuple[list[str], 
     back and the error is raised. Re-applying a batch is safe: files already
     at ``after`` count as applied.
     Returns (applied paths, conflict paths); one of them is always empty.
+
+    Every path is checked first, as when it was staged: a batch naming a file
+    no agent may change (outside the project, a secrets file, inside ``.git``)
+    raises ``PathRefused`` and nothing is written. Staging never makes one.
     """
-    root = Path(project).resolve()
-    targets = [(change, root / change.path.lstrip("/")) for change in batch]
+    root = real_root(project)
+    targets = []
+    for change in batch:
+        target, path = locate(root, change.path)
+        refuse_change(path)
+        targets.append((change, target))
     current: dict[str, str | None] = {}
     conflicts = []
     for change, target in targets:

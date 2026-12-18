@@ -17,6 +17,7 @@ by a demo; a live run backs it where a test can't reach the real API.
 | A failed run returns `status=failed`, the failed node and the error as JSON, keeps the work finished before the failure, logs the traceback once, and exits 3 | failure-report tests, subprocess test | 2 |
 | `python -m nexus "<request>" --project P` answers about P, with cost in US dollars | ask pipeline test (scripted model); first live run | A |
 | The ask agent cannot change the project: no write tools offered, writes denied, traversal blocked, `.env` unreadable, no shell | agent permission tests (exact error per case) | A |
+| A path is judged by the real file it means, for every agent: no spelling Windows accepts (`.env::$DATA`, `.env ` with a space at the end, the short name `ENV~1`, another case) opens `.env`, and a path that leaves the project (a drive path like `/C:/…`, a junction or link) is a tool error, not a failed run. A hard link to `.env` under another name is not detected | path rule tests (`tests/test_project_fs.py`); read-only agent tests under every name; link tests | 2026-12-18 |
 | Cost counts every model call, including subagents and cache reads and writes; unknown models are never counted as free, and a new model is never priced as an older one with a similar name; the price table matches Anthropic's pricing page (read 2026-11-20) | cost tests; per-model price tests | A, 2026-11-20 |
 | The orchestrator routes each round to scout, reviewer or finish, from structured output (no forced tool use) | team routing tests (scripted orchestrator) | B |
 | Specialists see only their brief; the orchestrator sees every brief and report | context isolation tests | B |
@@ -31,6 +32,8 @@ by a demo; a live run backs it where a test can't reach the real API.
 | Line endings are kept line by line, and the diff warns about ending changes it can't show | mixed-ending tests incl. a replay of a real impact file; live re-stage | C |
 | A file that isn't UTF-8 text (another encoding, binary) can't be changed: the engineer gets a tool error and the run goes on; a byte order mark is kept | not-UTF-8 tests at the backend and through the pipeline; BOM test | C, 2026-11-20 |
 | The engineer cannot write `.git` or `.env`, read `.env`, escape the project, or run commands | engineer limit tests (exact errors) | C |
+| The engineer's limits hold under any spelling and at any depth: no `.env` file and no `.git` folder (a nested repository's too) can be staged or applied, a drive path writes nothing, and `apply` checks every path again before it writes | staging tests under every name; drive-path test through the engineer; apply refusal tests | 2026-12-18 |
+| A file has one entry in the batch however the engineer spells its name, so a second edit under another case keeps the first | two-spellings test | 2026-12-18 |
 | The tester runs only commands listed in the project's config; values that don't fully match their pattern, unknown commands and params and missing programs are refused before anything is shown or run | command config and prepare tests; pipeline refusal tests | D |
 | A batch file (`npm`, `npx`) runs only with arguments Windows can't re-parse as a shell line: letters, digits and `_ @ . , : / \ = + -`; any other argument, from the config or a model, is refused | batch-file tests (a real `.cmd` run; 11 refused characters); live `npm --version`, 2026-11-20 | D, 2026-11-20 |
 | An "ask" command pauses with the exact command line and runs only on approve; "auto" runs at once; a rejection runs nothing and doesn't use a round | approval flow tests over a fresh SQLite connection | D |
@@ -55,17 +58,15 @@ by a demo; a live run backs it where a test can't reach the real API.
 | The engineer is told that one response's tool calls run at the same time, so it changes each file at most once per response | prompt test; still to confirm in the traces of the next real run | post-F |
 | `nexus.resume` finds the run's pipeline from any folder | `test_resume_finds_the_pipeline_from_any_folder` | post-F |
 
-## Open defects (found 2026-12-18, not fixed yet)
+## Open defects (found 2026-12-18)
 
 A review on 2026-12-18 ran each case below against the code. Until they are
-fixed, the promises they touch don't fully hold on Windows. Remove a row when
-its fix and test land.
+fixed, the promises they touch don't fully hold. Remove a row when its fix and
+test land. (The three path defects found in the same review are fixed: see the
+2026-12-18 rows above.)
 
 | Promise it breaks | What happens | Shown by |
 |---|---|---|
-| The engineer's edits are staged, never written directly; it can't escape the project | `write_file` with a path like `/C:/Users/me/x.txt` writes that file at once, anywhere on the PC: no staging, no approval, and the file is not in the batch | `StagedBackend.write` and a scripted engineer run; `apply_changes` follows such a path too |
-| `.env` is unreadable (ask agent, scout, reviewer, engineer) | `read_file` on `/.env::$DATA` or `/.env ` (a space at the end) returns the file: Windows opens `.env` for both names, and the deny rule matches neither | scripted scout run |
-| The engineer cannot write `.git` or `.env` | Writes to `/.env::$DATA`, `/.env ` and `/.git./hooks/x` are staged and, once approved, land in `.env` and `.git`; a `.git` folder below the root (`/sub/.git/`) is not covered at all. The paths do show in the diff you approve | scripted engineer runs; `apply_changes` |
 | Cost counts cache writes | When the API reports cache writes by lifetime (5-minute, 1-hour), LangChain sets `cache_creation` to 0, so nexus prices those tokens as plain input (1x instead of 1.25x): cost is understated. Not yet confirmed against a live response | `cost_usd` on usage built by `langchain_anthropic` 1.7.5: $2.00 for 1M cache-write tokens on Sonnet 5.5, not $2.50 |
 | The tester's report has the result | A test command that exits 0 while its results file lists failed tests is reported "succeeded" (the failed tests are listed under it) | `commands.passed` on a results file with `failed="2"` |
 
