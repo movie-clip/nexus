@@ -103,6 +103,11 @@ def test_listings_show_the_project_as_it_was(backend):
     assert [m["path"] for m in backend.grep("int x").matches] == ["/src/A.cs"]
 
 
+def test_a_search_can_ignore_case(backend):
+    assert [m["path"] for m in backend.grep("INT X").matches] == []
+    assert [m["path"] for m in backend.grep("INT X", ignore_case=True).matches] == ["/src/A.cs"]
+
+
 def test_reads_show_the_project_until_a_file_is_staged(backend):
     assert backend.read("/README.md").file_data["content"] == "hello\n"
     backend.write("/README.md", "bye\n")

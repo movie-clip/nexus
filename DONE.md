@@ -21,7 +21,7 @@ by a demo; a live run backs it where a test can't reach the real API.
 | The ask agent cannot change the project: no write tools offered, writes denied, traversal blocked, `.env` unreadable, no shell | agent permission tests (exact error per case) | A |
 | A path is judged by the real file it means, for every agent: no spelling Windows accepts (`.env::$DATA`, `.env ` with a space at the end, the short name `ENV~1`, another case) opens `.env`, and a path that leaves the project (a drive path like `/C:/…`, a junction or link) is a tool error, not a failed run. A hard link to `.env` under another name is not detected | path rule tests (`tests/test_project_fs.py`); read-only agent tests under every name; link tests | 2026-12-18 |
 | Cost counts every model call, including subagents and cache reads and writes; unknown models are never counted as free, and a new model is never priced as an older one with a similar name; the price table matches Anthropic's pricing page (read 2026-11-20) | cost tests; per-model price tests | A, 2026-11-20 |
-| Cache writes are priced by how long they are kept: 1.25x input for 5 minutes, 2x for an hour, and never twice. Checked against the usage `langchain-anthropic` 1.7.5 builds, not yet against a live response | cache-write price tests (`test_cache_writes_are_priced_by_how_long_they_are_kept`) | 2026-12-18 |
+| Cache writes are priced by how long they are kept: 1.25x input for 5 minutes, 2x for an hour, and never twice. Checked against the usage `langchain-anthropic` 1.9.1 builds, not yet against a live response | cache-write price tests (`test_cache_writes_are_priced_by_how_long_they_are_kept`) | 2026-12-18 |
 | The orchestrator routes each round to scout, reviewer or finish, from structured output (no forced tool use) | team routing tests (scripted orchestrator) | B |
 | Specialists see only their brief; the orchestrator sees every brief and report | context isolation tests | B |
 | The round cap holds: with no rounds left, only "finish" is offered (verified against the live API) | round-cap tests; live schema call | B |
@@ -66,9 +66,23 @@ by a demo; a live run backs it where a test can't reach the real API.
 
 ## Open defects
 
-None known. A review on 2026-12-18 ran its findings against the code; each is
-fixed and has a row marked 2026-12-18 above. List a defect here when one is
-found, and remove it when its fix and test land.
+List a defect here when one is found, and remove it when its fix and test
+land.
+
+- **A declined reply stops the run** (since the library upgrade of 2026-12-18).
+  Deep Agents 0.7.33 and `langchain-anthropic` 1.7.11 raise `ModelRefusalError`
+  when the model declines, so a specialist's or the orchestrator's step fails
+  with that error instead of ending with a report that says "declined". The
+  "declined (with the category)" part of the early-ending row above no longer
+  holds for a real model; its test uses a scripted reply the libraries don't
+  inspect. Which behaviour nexus should have is the user's decision, pending.
+- **A specialist that fails partway and is resumed continues a conversation
+  whose side state is gone** (found 2026-12-18, reproduced with scripted
+  models). The agent's steps are saved inside the run, so on resume it sees
+  its earlier tool calls, but the engineer's staging folder is new: its report
+  can name files that are not in the batch offered for approval. The step
+  limit also starts again from zero. Fix planned: specialists start over on
+  resume (the user's decision, 2026-12-18).
 
 ## Slice F: the first real task (done)
 

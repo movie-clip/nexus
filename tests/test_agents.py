@@ -67,6 +67,27 @@ def test_engineer_batch_never_contains_offloaded_files(project, tmp_path):
     assert files_in(staging) == ["B.cs"]
 
 
+# --- search ---------------------------------------------------------------------
+
+
+def any_case_search():
+    return scripted(tool_call("grep", pattern="CLASS a", ignore_case=True), final("Done."))
+
+
+def test_a_read_only_agent_can_search_ignoring_case(project):
+    """The tool passes ``ignore_case`` on only to a backend that takes it."""
+    model, limit = any_case_search(), StepLimit(5)
+    run_agent(read_only_agent(str(project), model, "You review.", "reviewer", limit), "go", limit)
+    assert "/A.cs" in model.seen_prompts[1][-1].text
+
+
+def test_the_engineer_can_search_ignoring_case(project, tmp_path):
+    model, limit = any_case_search(), StepLimit(5)
+    agent, _ = staged_engineer(str(project), str(tmp_path / "staging"), model, "You edit.", limit)
+    run_agent(agent, "go", limit)
+    assert "/A.cs" in model.seen_prompts[1][-1].text
+
+
 # --- step limits ------------------------------------------------------------------
 
 

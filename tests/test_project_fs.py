@@ -164,6 +164,20 @@ def test_a_search_of_the_project_never_returns_a_secrets_file(project, monkeypat
     assert paths(files.grep("hunter2")) == ["/notes.txt"]
 
 
+@pytest.mark.parametrize("ripgrep", [True, False])
+def test_a_search_can_ignore_case(project, monkeypatch, ripgrep):
+    """Deep Agents' ``grep`` tool offers ``ignore_case``; a backend that doesn't
+    take it is searched case-sensitively without the agent being told."""
+    if not ripgrep:
+        monkeypatch.setattr("deepagents.backends.filesystem._resolve_ripgrep_path", lambda: None)
+    files = ProjectFiles(project)
+    assert paths(files.grep("CLASS jump", "/src")) == []
+    assert paths(files.grep("CLASS jump", "/src", ignore_case=True)) == ["/src/Jump.cs"]
+    # The secrets file stays out of the results either way.
+    (project / "notes.txt").write_text("the password is not hunter2\n")
+    assert paths(files.grep("HUNTER2", ignore_case=True)) == ["/notes.txt"]
+
+
 def test_a_search_that_fails_reports_its_error(project):
     assert ProjectFiles(project).grep("x", "/src/../..").error == (
         "Path traversal not allowed: /src/../.."

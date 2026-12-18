@@ -165,12 +165,13 @@ class ProjectFiles(BackendProtocol):
         glob: str | None = None,
         *,
         max_count: int | None = None,
+        ignore_case: bool = False,
     ) -> GrepResult:
         try:
             where = None if path is None else self.readable(path)
         except PathRefused as exc:
             return GrepResult(error=str(exc))
-        result = self.files.grep(pattern, where, glob, max_count=max_count)
+        result = self.files.grep(pattern, where, glob, max_count=max_count, ignore_case=ignore_case)
         # ripgrep skips dot files; Deep Agents' search without it doesn't.
         kept = [match for match in result.matches or [] if not is_secret(match["path"])]
         return dataclasses.replace(result, matches=kept) if result.matches else result

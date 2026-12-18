@@ -136,8 +136,9 @@ class StagedBackend(BackendProtocol):
         glob: str | None = None,
         *,
         max_count: int | None = None,
+        ignore_case: bool = False,
     ) -> GrepResult:
-        return self.base.grep(pattern, path, glob, max_count=max_count)
+        return self.base.grep(pattern, path, glob, max_count=max_count, ignore_case=ignore_case)
 
     # --- writes: staged only --------------------------------------------------
 
