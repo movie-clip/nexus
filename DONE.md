@@ -12,7 +12,7 @@ by a demo; a live run backs it where a test can't reach the real API.
 | Retries are capped per node in state, and a run that hits the cap ends with the error recorded | `stuck` scenario test, per-node retry test | 1 |
 | Bad inputs (unknown key, wrong type, engine field) are refused before the run starts | input validation tests | 1 |
 | Unattended runs log progress per node, key names only | progress log test | 1 |
-| Pipelines follow LangGraph's application structure: every graph in `langgraph.json` loads in `nexus.run` and in `langgraph dev` | loading test; manual `langgraph dev` check | 2 |
+| Pipelines follow LangGraph's application structure: every graph in `langgraph.json` loads in `nexus.run` and in `langgraph dev` | loading test; manual `langgraph dev` check (last on 2026-12-18 with `langgraph-cli` 0.5.2: all three pipelines listed, `smoke` ran) | 2 |
 | A node that raises a transient error is retried with backoff, one log line per retry; programming errors are not retried | failure drills via the smoke pipeline's `fail_*` inputs | 2 |
 | A failed run returns `status=failed`, the failed node and the error as JSON, keeps the work finished before the failure, logs the traceback once, and exits 3 | failure-report tests, subprocess test | 2 |
 | `python -m nexus "<request>" --project P` answers about P, with cost in US dollars | ask pipeline test (scripted model); first live run | A |
