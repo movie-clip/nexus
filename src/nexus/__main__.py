@@ -116,6 +116,12 @@ def show(result: RunResult, as_json: bool = False, saved: bool = False) -> int:
         # The failed step's spending is not in the run's cost; show it.
         line += f" (this attempt spent ${result.spent_usd:.4f}, the failed step included)"
     print(line, file=sys.stderr)
+    revision = result.state.get("revision")
+    if revision:
+        # Team runs record where the project stood when the request began.
+        at = f"commit {revision['commit']}" if revision["commit"] else "no git commit"
+        changes = ", with uncommitted changes" if revision["dirty"] else ""
+        print(f"project: {at}{changes}", file=sys.stderr)
     resume = f"python -m nexus.resume --thread {result.thread_id}"
     if result.status == "waiting":
         print(

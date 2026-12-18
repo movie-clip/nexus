@@ -446,6 +446,34 @@ def changed_between(before: dict[str, str] | None, after: dict[str, str] | None)
     return sorted(p for p in before.keys() | after.keys() if before.get(p) != after.get(p))
 
 
+def git_revision(folder: str | Path) -> tuple[str | None, bool]:
+    """The commit a folder's git repository is at, and whether git reports
+    changes there (modified, staged or untracked files).
+
+    The commit is None when the folder isn't in a git repository, git isn't
+    installed, or the repository has no commit yet. Reads only: git is asked
+    not to refresh the repository's index while it looks.
+    """
+    git = shutil.which("git")
+    if git is None:
+        return None, False
+
+    def run(*args: str) -> subprocess.CompletedProcess[bytes]:
+        return subprocess.run(
+            [git, "--no-optional-locks", *args],
+            cwd=folder,
+            capture_output=True,
+            stdin=subprocess.DEVNULL,
+        )
+
+    status = run("status", "--porcelain=v1")
+    if status.returncode != 0:
+        return None, False
+    head = run("rev-parse", "--verify", "--quiet", "HEAD")
+    commit = head.stdout.decode("ascii", "replace").strip() if head.returncode == 0 else ""
+    return commit or None, bool(status.stdout.strip())
+
+
 # --- the tester's report ---------------------------------------------------------
 
 # MSBuild/C# style, as dotnet and Unity print it: "file(1,2): error CS0103: ..."

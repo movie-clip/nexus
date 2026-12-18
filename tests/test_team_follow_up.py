@@ -57,6 +57,7 @@ def test_a_follow_up_sees_the_conversation_and_every_report(project):
             "answer": "PLAN: 1. raise Speed.",
             "reports_at_end": 1,
             "cost_at_end": 0,
+            "revision": team.revision_of(str(project)),  # see test_revision.py
         }
     ]
     sent = user_text(orch.calls[-1][1])

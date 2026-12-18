@@ -80,6 +80,13 @@ request -> orchestrator -+- scout -----------------------------------+
   A failed run continues at the step that failed, and that step runs whole
   again: a specialist that failed partway starts over from its brief (and is
   paid for again), so its report and its batch always describe one attempt.
+- Each request records the commit the project was at when it began, and
+  whether the folder also held uncommitted changes; the status line prints it
+  (`project: commit <hash>`). A request can be run again later, as a test
+  case, only from that commit, so start a run you want to keep as one on a
+  clean working tree. A follow-up after an applied change begins with
+  uncommitted changes unless you commit in between. Nothing is refused, and a
+  project that isn't a git repository records no commit.
   To read a run again without running anything (its answer, the diff or
   command it is waiting on, or the step it stopped at and why):
 

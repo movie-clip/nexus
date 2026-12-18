@@ -1,6 +1,7 @@
 """Answer an engineering request with an orchestrator and specialist roles.
 
-    START -> orchestrator -+- scout ---------------------------------------+
+    START -> begin -> orchestrator
+             orchestrator -+- scout ---------------------------------------+
                ^           +- reviewer ------------------------------------+
                |           +- engineer -+- (no changes) -------------------+
                |           |            +- approve -> apply -+- (no write) +
@@ -25,6 +26,10 @@ new input on the same thread, as ``follow_up``. START then goes through
 makes the message the request; the orchestrator sees the earlier turns and
 every report since the run began.
 
+Every request starts at ``begin``, which records the commit the project is at
+and whether it also holds uncommitted changes (``Revision``): a request can be
+run again later, as a test case, only from the commit it ran on.
+
 Scout and reviewer are read-only Deep Agents (``nexus.agents.read_only_agent``).
 The engineer's writes are staged (``nexus.staging``): when it is done, the run
 pauses at ``approve`` and shows the whole batch as one diff. The user approves
@@ -47,6 +52,7 @@ and reports a summary (errors, failed tests, files it changed, output tail).
 """
 
 import difflib
+import functools
 import logging
 import tempfile
 from collections.abc import Callable
@@ -72,6 +78,7 @@ from nexus.agents import (
     staged_engineer,
 )
 from nexus.models import DEFAULT_MODEL, cost_usd, make_model
+from nexus.run import NEXUS_ROOT
 from nexus.staging import Change, apply_changes
 from nexus.state import BaseState
 
@@ -309,6 +316,20 @@ class ChangeDict(TypedDict):
     after: str | None
 
 
+class Revision(TypedDict):
+    """Where the project, and nexus itself, stood when a request began.
+
+    A commit is None when the folder isn't a git repository (or has no commit
+    yet). ``dirty``: git reported changes that were not committed, so the
+    commit alone doesn't reproduce what the request ran on.
+    """
+
+    commit: str | None
+    dirty: bool
+    nexus_commit: str | None
+    nexus_dirty: bool
+
+
 class Turn(TypedDict):
     """A request the team finished, and its answer.
 
@@ -320,6 +341,7 @@ class Turn(TypedDict):
     answer: str
     reports_at_end: int
     cost_at_end: float
+    revision: Revision  # where the project stood when this request began
 
 
 class TeamInput(TypedDict):
@@ -335,6 +357,7 @@ class TeamInput(TypedDict):
 class TeamState(BaseState, total=False):
     request: str
     project: str
+    revision: Revision  # set by begin, for the current request
     max_rounds: int
     max_cost_usd: float
     reports: Annotated[list[Report], add]
@@ -370,6 +393,23 @@ def step_limit(spec: Role) -> StepLimit:
 def default_model(role: str) -> BaseChatModel:
     spec = role_spec(role)
     return make_model(spec.model, effort=spec.effort)
+
+
+@functools.cache
+def nexus_revision() -> tuple[str | None, bool]:
+    """nexus's own commit, read once: a process runs the code it loaded."""
+    return commands.git_revision(NEXUS_ROOT)
+
+
+def revision_of(project: str) -> Revision:
+    commit, dirty = commands.git_revision(project)
+    nexus_commit, nexus_dirty = nexus_revision()
+    return {
+        "commit": commit,
+        "dirty": dirty,
+        "nexus_commit": nexus_commit,
+        "nexus_dirty": nexus_dirty,
+    }
 
 
 def turn_start(state: TeamState) -> tuple[int, float]:
@@ -557,6 +597,22 @@ def build(
             update["brief"] = decision.brief
         return update
 
+    def begin(state: TeamState) -> dict:
+        """Record where the project stands as the request starts. Read once:
+        a resume doesn't pass through here again."""
+        revision = revision_of(state["project"])
+        if revision["commit"] is None:
+            log.info("project has no git commit; none recorded for this request")
+        elif revision["dirty"]:
+            log.warning(
+                "project is at commit %s with uncommitted changes: "
+                "the commit alone doesn't reproduce what this request runs on",
+                revision["commit"],
+            )
+        else:
+            log.info("project is at commit %s", revision["commit"])
+        return {"revision": revision}
+
     def next_turn(state: TeamState) -> dict:
         """Start a follow-up: the finished request and its answer become a turn."""
         if not state.get("answer"):
@@ -566,6 +622,7 @@ def build(
             "answer": state["answer"],
             "reports_at_end": len(state.get("reports", [])),
             "cost_at_end": state.get("cost_usd", 0.0),
+            "revision": state["revision"],
         }
         log.info("follow-up to turn %d", len(state.get("turns", [])) + 1)
         return {
@@ -739,12 +796,14 @@ def build(
     graph.add_node("approve", approve)
     graph.add_node("apply", apply)
     graph.add_node("next_turn", next_turn)
+    graph.add_node("begin", begin)
     graph.add_conditional_edges(
         START,
-        lambda state: "next_turn" if state.get("follow_up") else "orchestrator",
-        ["next_turn", "orchestrator"],
+        lambda state: "next_turn" if state.get("follow_up") else "begin",
+        ["next_turn", "begin"],
     )
-    graph.add_edge("next_turn", "orchestrator")
+    graph.add_edge("next_turn", "begin")
+    graph.add_edge("begin", "orchestrator")
     graph.add_conditional_edges(
         "orchestrator",
         lambda state: state["verdict"],
