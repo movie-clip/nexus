@@ -155,6 +155,32 @@ def test_the_impact_config_is_valid():
         assert not re.fullmatch(pattern, bad)
 
 
+def test_the_portfolio_config_is_valid():
+    from nexus.run import NEXUS_ROOT
+
+    config = commands.load_config(NEXUS_ROOT / "projects" / "portfolio.toml")
+    assert set(config.commands) == {"typecheck", "frontend-tests", "backend-tests"}
+    assert config.verify == []  # nothing runs without asking until the user says so
+    assert {spec.approval for spec in config.commands.values()} == {"ask"}
+    # nexus's own interpreter has none of the project's packages.
+    assert config.commands["backend-tests"].all_steps[0][:2] == ["py", "-3.12"]
+    tests = config.commands["backend-tests"].params["tests"].pattern
+    file = config.commands["frontend-tests"].params["file"].pattern
+    for ok in [
+        "app/tests",
+        "app/tests/test_x.py",
+        "app/tests/test_x.py::test_a",
+        "t.py::C::test_a",
+    ]:
+        assert re.fullmatch(tests, ok)
+    for bad in ["-x", "--collect-only", "a.py -x", "a.py::", "a.py::t::u::v", "a;b", "a b"]:
+        assert not re.fullmatch(tests, bad)
+    for ok in ["src/app", "src/app/App.test.tsx", "src/my-feature/x.test.ts"]:
+        assert re.fullmatch(file, ok)
+    for bad in ["--watch", "-u", "src/a b", "src/a;b", "src/a&b"]:
+        assert not re.fullmatch(file, bad)
+
+
 def test_verify_is_empty_unless_listed(config):
     assert config.verify == []
 

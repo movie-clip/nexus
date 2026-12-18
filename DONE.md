@@ -70,8 +70,17 @@ by a demo; a live run backs it where a test can't reach the real API.
 
 ## Open defects
 
-None known. List a defect here when one is found, and remove it when its fix
-and test land.
+List a defect here when one is found, and remove it when its fix and test
+land.
+
+- **A project command gets nexus's own Python** (found 2026-12-18, setting up
+  `projects/portfolio.toml`). nexus runs inside its virtual environment, and a
+  command inherits that: `python` resolves to nexus's interpreter, which has
+  none of the project's packages, and `VIRTUAL_ENV` still names nexus's
+  environment. It doesn't affect impact (`dotnet`, `powershell`). Until it is
+  fixed, a Python project's command names its interpreter (`py -3.12`, as
+  `projects/portfolio.toml` does, or a full path). Whether commands should run
+  without nexus's environment is the user's decision, pending.
 
 ## Slice F: the first real task (done)
 

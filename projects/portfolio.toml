@@ -1,0 +1,54 @@
+# Commands nexus's tester may run on C:\projects\investments\portfolio. Nothing else can run.
+# The format: src/nexus/commands.py.
+#
+# These are the project's own targeted checks (its CLAUDE.md, "Development and
+# verification"), not its full acceptance script: scripts/run_all_tests.py also
+# regenerates golden files, sets a git option and writes a marker for the
+# project's Claude Code hooks, which a check run by nexus should not do.
+#
+# Python commands start with "py -3.12", not "python": nexus runs inside its
+# own virtual environment, so "python" would be nexus's interpreter, which has
+# none of this project's packages. The project's packages are installed in the
+# system Python 3.12.
+
+path = "C:/projects/investments/portfolio"
+
+# Nothing runs automatically after an approved change until the user chooses
+# which checks should (see `verify` in src/nexus/commands.py).
+verify = []
+
+[commands.typecheck]
+description = """Type-check the desktop app's TypeScript with `tsc --noEmit` (about 10 \
+seconds). The fast check after any change under apps/desktop. Catches type errors only: \
+it runs no tests and builds nothing."""
+run = ["npx", "tsc", "--noEmit"]
+cwd = "apps/desktop"
+timeout = 300
+approval = "ask"
+
+[commands.frontend-tests]
+description = """Run the desktop app's unit tests with Vitest (46 test files under \
+apps/desktop/src, about 10 seconds). Use it after a change under apps/desktop, or when the request asks for \
+frontend tests to be run. Give `file` to run one test file or folder; leave it out to run \
+them all."""
+run = ["npm", "test", ["--", "{file}"]]
+cwd = "apps/desktop"
+timeout = 600
+approval = "ask"
+
+[commands.frontend-tests.params]
+file = { pattern = "[A-Za-z_][A-Za-z0-9_./-]*", description = "A test file or folder, relative to apps/desktop, e.g. src/features/portfolio or src/app/App.test.tsx." }
+
+[commands.backend-tests]
+description = """Run the quant engine's Python tests with pytest, in parallel (59 test \
+files under services/quant-engine/app/tests). The suite blocks network access, so it needs \
+no API keys; tests marked live_data are left out. Use it after a change under \
+services/quant-engine, or when the request asks for backend tests to be run. Give `tests` \
+to run one file or one test; leave it out to run them all."""
+run = ["py", "-3.12", "-m", "pytest", "-n", "auto", ["{tests}"]]
+cwd = "services/quant-engine"
+timeout = 900
+approval = "ask"
+
+[commands.backend-tests.params]
+tests = { pattern = "[A-Za-z_][A-Za-z0-9_./]*(::[A-Za-z_][A-Za-z0-9_]*){0,2}", description = "A test file, folder or test id, relative to services/quant-engine, e.g. app/tests/test_portfolio.py or app/tests/test_portfolio.py::test_name." }

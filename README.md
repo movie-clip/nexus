@@ -194,6 +194,10 @@ filter = { pattern = "[A-Za-z_][A-Za-z0-9_.]*", description = "..." }
   Windows), but Windows would re-parse its arguments as a shell line, so every
   argument may hold only letters, digits and `_ @ . , : / \ = + -`. Anything
   else, a space included, is refused before the command is shown to you.
+- nexus runs inside its own virtual environment and a command inherits it, so
+  `python` in a command is nexus's interpreter, without the project's
+  packages. For a Python project, name the interpreter: `py -3.12` (as
+  `projects/portfolio.toml` does) or a full path.
 - `approval = "ask"` pauses the run and prints the exact command, folder and
   time limit; answer with `nexus.resume --decision approve|reject`.
 - `verify` lists commands to run after every approved batch. Listing one is
