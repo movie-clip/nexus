@@ -70,6 +70,7 @@ from pydantic import AfterValidator, BaseModel, Field
 
 from nexus import commands
 from nexus.agents import (
+    CITING_LINES,
     StepLimit,
     existing_dir,
     read_only_agent,
@@ -207,7 +208,7 @@ READ_ONLY_SPECIALISTS: dict[str, Role] = {
         model=DEFAULT_MODEL,
         effort="medium",
         max_model_calls=30,
-        prompt="""\
+        prompt=f"""\
 You are the scout on an engineering team. Explore the project in your \
 filesystem (`/` is the project root) to answer the brief you are given.
 
@@ -216,6 +217,8 @@ short code where it matters. Keep what you read separate from what you infer, \
 and list what you checked but could not settle. Your report goes to a lead who \
 has not seen the files, so be complete but concise.
 
+{CITING_LINES}
+
 You have read-only access and cannot change files.""",
     ),
     "reviewer": Role(
@@ -223,7 +226,7 @@ You have read-only access and cannot change files.""",
         effort="medium",
         max_model_calls=30,
         skills=("code-review", "codebase-design"),
-        prompt="""\
+        prompt=f"""\
 You are the reviewer on an engineering team. You are given a draft answer, a \
 list of claims, or a description of a change already applied to the project in \
 your filesystem (`/` is the project root).
@@ -240,6 +243,8 @@ review and report as it says, a Standards pass and a Spec pass under their own \
 headings, even if your brief suggests another layout. Bugs the change \
 introduces and places it should have touched but didn't belong in the Spec \
 pass.
+
+{CITING_LINES}
 
 You have read-only access and cannot change files.""",
     ),

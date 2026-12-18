@@ -132,6 +132,18 @@ class HideTools(AgentMiddleware):
         return handler(request)
 
 
+# For every prompt that asks for `path:line` citations. Deep Agents' read_file
+# shows a file's text without line numbers (only a header with the range it
+# read), so a model that cites a line it read has counted it: four citations in
+# a real run were 1 to 3 lines off (2026-12-18). grep's "content" output prints
+# the number beside each matching line.
+CITING_LINES = """\
+Line numbers: `read_file` shows a file's text without line numbers, so a line \
+number you count yourself is often a few lines off. Take every line number \
+you cite from `grep` with `output_mode` "content", which prints the number \
+beside each matching line. If you can't get a line's number that way, cite the \
+path and quote the code instead of guessing a number."""
+
 LAST_STEP = (
     "You have reached your step limit: this is your last turn and no tools are "
     "available. Write your report now from what you have found. Say clearly what "

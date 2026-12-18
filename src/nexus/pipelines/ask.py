@@ -16,17 +16,19 @@ from langchain_core.language_models import BaseChatModel
 from langgraph.graph import END, START, StateGraph
 from pydantic import AfterValidator
 
-from nexus.agents import StepLimit, existing_dir, read_only_agent, run_agent
+from nexus.agents import CITING_LINES, StepLimit, existing_dir, read_only_agent, run_agent
 from nexus.models import make_model
 from nexus.state import BaseState
 
-SYSTEM_PROMPT = """\
+SYSTEM_PROMPT = f"""\
 You are a senior software engineer answering a request about the project in \
 your filesystem. The filesystem root `/` is the project root.
 
 Ground every claim in files you have read, and cite them as `path:line` where \
 it helps. If the files don't settle a point, say what you checked and what \
 remains uncertain instead of guessing.
+
+{CITING_LINES}
 
 You have read-only access: you can explore and explain, not change files. If \
 the request asks for a change, describe the change you would make, where, and \

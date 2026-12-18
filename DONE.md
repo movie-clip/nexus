@@ -74,12 +74,14 @@ land.
 
 - **Line numbers in an answer can be off by a few lines** (found 2026-12-18 in
   the first real run after the library upgrade, thread `smoke-20261218`; not
-  caused by the upgrade). The prompts ask for `path:line` citations, but Deep
-  Agents' `read_file` shows a file's text without line numbers (only a header
-  with the range it read), so the model counts lines itself. In that run the
-  facts, file paths and quoted code were right, the lines it had from `grep`
-  were right, and four citations it had counted were 1 to 3 lines off. What to
-  do about it is the user's decision, pending.
+  caused by the upgrade). Deep Agents' `read_file` shows a file's text without
+  line numbers (only a header with the range it read), so the model counted
+  lines itself: the facts, paths and quoted code were right, the lines it had
+  from `grep` were right, and four it had counted were 1 to 3 lines off.
+  Since 2026-12-18 the scout, reviewer and `ask` prompts tell the agent to
+  take line numbers from `grep` in "content" mode (tests pin the instruction
+  and what it relies on). Whether a real model then cites exact lines is not
+  yet confirmed on a real run; remove this item when it is.
 
 ## Slice F: the first real task (done)
 
