@@ -3,6 +3,7 @@
 import inspect
 import logging
 import sys
+from typing import cast
 
 import pytest
 from langchain_core.messages import ToolMessage
@@ -194,6 +195,61 @@ def test_cost_counts_cache_reads_and_writes_at_their_own_rates():
     p = PRICES[MODEL]
     expected = 2_000 * p.input + 6_000 * p.cache_read + 2_000 * p.cache_write + 1_000 * p.output
     assert cost_usd(usage) == pytest.approx(expected / 1e6)
+
+
+def test_cache_writes_are_priced_by_how_long_they_are_kept():
+    """With the lifetimes given, LangChain reports the writes under their own
+    keys and sets `cache_creation` to 0; they used to be priced as plain input."""
+    from anthropic.types import CacheCreation, Usage
+    from langchain_anthropic.chat_models import _create_usage_metadata
+    from langchain_core.messages.ai import add_usage
+
+    def call(five_minute: int, hour: int) -> UsageMetadata:
+        """What one API reply's usage becomes in LangChain."""
+        return _create_usage_metadata(
+            Usage(
+                input_tokens=1_000,
+                output_tokens=0,
+                cache_read_input_tokens=0,
+                cache_creation_input_tokens=five_minute + hour,
+                cache_creation=CacheCreation(
+                    ephemeral_5m_input_tokens=five_minute, ephemeral_1h_input_tokens=hour
+                ),
+            )
+        )
+
+    p = PRICES[MODEL]
+    assert cost_usd({MODEL: call(1_000_000, 0)}) == pytest.approx(
+        (1_000 * p.input + 1_000_000 * 1.25 * p.input) / 1e6
+    )
+    assert cost_usd({MODEL: call(0, 1_000_000)}) == pytest.approx(
+        (1_000 * p.input + 1_000_000 * 2 * p.input) / 1e6
+    )
+    # A run's usage is the sum of its calls: each kind keeps its own rate.
+    both = add_usage(call(4_000, 0), call(1_000, 2_000))
+    assert cost_usd({MODEL: both}) == pytest.approx(
+        (2_000 * p.input + 5_000 * 1.25 * p.input + 2_000 * 2 * p.input) / 1e6
+    )
+
+
+def test_cache_writes_are_never_counted_twice():
+    """Whether or not the total is repeated beside the lifetimes."""
+
+    def usage(total: int) -> dict[str, UsageMetadata]:
+        details = {
+            "ephemeral_5m_input_tokens": 3_000,
+            "ephemeral_1h_input_tokens": 1_000,
+            "cache_creation": total,
+        }
+        one = {"input_tokens": 5_000, "output_tokens": 0, "total_tokens": 5_000}
+        return {MODEL: cast(UsageMetadata, {**one, "input_token_details": details})}
+
+    p = PRICES[MODEL]
+    expected = (1_000 * p.input + 3_000 * p.cache_write + 1_000 * 2 * p.input) / 1e6
+    assert cost_usd(usage(0)) == pytest.approx(expected)
+    assert cost_usd(usage(4_000)) == pytest.approx(expected)
+    # Writes the lifetimes don't account for are priced as 5-minute writes.
+    assert cost_usd(usage(4_500)) == pytest.approx(expected + 500 * (p.cache_write - p.input) / 1e6)
 
 
 def test_cost_matches_longest_model_id_first():

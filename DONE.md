@@ -19,6 +19,7 @@ by a demo; a live run backs it where a test can't reach the real API.
 | The ask agent cannot change the project: no write tools offered, writes denied, traversal blocked, `.env` unreadable, no shell | agent permission tests (exact error per case) | A |
 | A path is judged by the real file it means, for every agent: no spelling Windows accepts (`.env::$DATA`, `.env ` with a space at the end, the short name `ENV~1`, another case) opens `.env`, and a path that leaves the project (a drive path like `/C:/…`, a junction or link) is a tool error, not a failed run. A hard link to `.env` under another name is not detected | path rule tests (`tests/test_project_fs.py`); read-only agent tests under every name; link tests | 2026-12-18 |
 | Cost counts every model call, including subagents and cache reads and writes; unknown models are never counted as free, and a new model is never priced as an older one with a similar name; the price table matches Anthropic's pricing page (read 2026-11-20) | cost tests; per-model price tests | A, 2026-11-20 |
+| Cache writes are priced by how long they are kept: 1.25x input for 5 minutes, 2x for an hour, and never twice. Checked against the usage `langchain-anthropic` 1.7.5 builds, not yet against a live response | cache-write price tests (`test_cache_writes_are_priced_by_how_long_they_are_kept`) | 2026-12-18 |
 | The orchestrator routes each round to scout, reviewer or finish, from structured output (no forced tool use) | team routing tests (scripted orchestrator) | B |
 | Specialists see only their brief; the orchestrator sees every brief and report | context isolation tests | B |
 | The round cap holds: with no rounds left, only "finish" is offered (verified against the live API) | round-cap tests; live schema call | B |
@@ -61,14 +62,16 @@ by a demo; a live run backs it where a test can't reach the real API.
 
 ## Open defects (found 2026-12-18)
 
-A review on 2026-12-18 ran each case below against the code. Until they are
-fixed, the promises they touch don't fully hold. Remove a row when its fix and
-test land. (The path defects and the tester's verdict found in the same review are
-fixed: see the 2026-12-18 rows above.)
+A review on 2026-12-18 ran each case below against the code. Remove a row when
+its fix and test land. (The path defects, the tester's verdict and the
+cache-write price found in the same review are fixed: see the 2026-12-18 rows
+above.)
 
 | Promise it breaks | What happens | Shown by |
 |---|---|---|
-| Cost counts cache writes | When the API reports cache writes by lifetime (5-minute, 1-hour), LangChain sets `cache_creation` to 0, so nexus prices those tokens as plain input (1x instead of 1.25x): cost is understated. Not yet confirmed against a live response | `cost_usd` on usage built by `langchain_anthropic` 1.7.5: $2.00 for 1M cache-write tokens on Sonnet 5.5, not $2.50 |
+| A run can be stopped | Ctrl+C while the tester's command runs is not seen until the command ends, and the command is left to run to its end | a simulated interrupt during `commands._run_one` |
+| The answer is printed | When the output is piped or redirected, an answer with a character the console's encoding lacks (`→`) fails the print with `UnicodeEncodeError`. The run itself is saved, but nothing prints its answer or its waiting diff again | `print("→")` with stdout piped (cp1252) |
+| A rejected batch is kept for the next engineer | It is kept past the end of its request: a later, unrelated follow-up that sends the engineer gets the rejected change staged again. Needs the user's decision (it changes the 2026-11-20 rule) | scripted run: reject, finish, follow-up |
 
 ## Slice F: the first real task (done)
 

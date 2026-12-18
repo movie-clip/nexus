@@ -8,6 +8,7 @@ run can report what it spent.
 import logging
 import re
 import threading
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
@@ -34,12 +35,18 @@ class Price:
     cache_read: float
     cache_write: float  # 5-minute cache writes
 
+    @property
+    def cache_write_1h(self) -> float:
+        """1-hour cache writes: twice the input rate, on every model."""
+        return 2 * self.input
+
 
 # Anthropic first-party API rates, from the pricing page
 # (platform.claude.com/docs/en/about-claude/pricing, read 2026-11-20).
-# Cache writes (5-minute) cost 1.25x input. Cache reads are 0.1x input, except
-# where Anthropic set them lower: Fable / Mythos 5.2 and 5.1 0.025x, Opus 5.5
-# and Sonnet 5.5 0.05x.
+# Cache writes cost 1.25x input when kept 5 minutes and 2x when kept an hour
+# (the hour rate is derived, not listed: ``Price.cache_write_1h``). Cache reads
+# are 0.1x input, except where Anthropic set them lower: Fable / Mythos 5.2 and
+# 5.1 0.025x, Opus 5.5 and Sonnet 5.5 0.05x.
 # Every model that isn't retired is listed: a refusal fallback may answer on any of them.
 PRICES: dict[str, Price] = {
     "claude-fable-5-2": Price(input=8.00, output=40.00, cache_read=0.20, cache_write=10.00),
@@ -97,18 +104,29 @@ def cost_usd(usage_by_model: dict[str, UsageMetadata]) -> float:
     LangChain's ``input_tokens`` includes cache reads and writes, so those are
     subtracted before the base input rate is applied. Unknown models
     are priced at ``UNKNOWN_PRICE`` with a warning, never counted as free.
+
+    Cache writes are priced by how long they are kept. When the API says so,
+    ``langchain-anthropic`` reports them as ``ephemeral_5m_input_tokens`` and
+    ``ephemeral_1h_input_tokens`` and sets ``cache_creation`` to 0; otherwise
+    ``cache_creation`` holds them all. Writes with no lifetime given are
+    priced as 5-minute writes, the default lifetime.
     """
     total = 0.0
     for model, usage in usage_by_model.items():
         price = _price_for(model)
-        details = usage.get("input_token_details") or {}
-        cache_read = details.get("cache_read", 0) or 0
-        cache_write = details.get("cache_creation", 0) or 0
-        uncached = usage.get("input_tokens", 0) - cache_read - cache_write
+        details: Mapping[str, Any] = usage.get("input_token_details") or {}
+        cache_read = details.get("cache_read") or 0
+        write_5m = details.get("ephemeral_5m_input_tokens") or 0
+        write_1h = details.get("ephemeral_1h_input_tokens") or 0
+        # Beyond those two: all the writes when no lifetime is given, none when
+        # the total is merely repeated beside them.
+        write_other = max((details.get("cache_creation") or 0) - write_5m - write_1h, 0)
+        uncached = usage.get("input_tokens", 0) - cache_read - write_5m - write_1h - write_other
         total += (
             uncached * price.input
             + cache_read * price.cache_read
-            + cache_write * price.cache_write
+            + (write_5m + write_other) * price.cache_write
+            + write_1h * price.cache_write_1h
             + usage.get("output_tokens", 0) * price.output
         ) / 1_000_000
     return total
