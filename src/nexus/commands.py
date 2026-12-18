@@ -484,10 +484,15 @@ def passed(cmd: Prepared, outcome: Outcome) -> bool:
 def results_problem(cmd: Prepared) -> str | None:
     """Why a command that exited 0 still didn't show its tests passed, or None.
 
-    Only for commands given ``{results_file}``: a test run that finishes writes
-    it, so a missing, unreadable or empty one means the tests never really ran
-    (e.g. a launcher returned before the test runner did, or the filter matched
-    nothing; Unity exits 0 for both).
+    Only for commands given ``{results_file}``: the file decides, not the exit
+    code alone.
+
+    * A test run that finishes writes it, so a missing, unreadable or empty
+      one means the tests never really ran (e.g. a launcher returned before
+      the test runner did, or the filter matched nothing; Unity exits 0 for
+      both).
+    * A file that lists failed tests means they failed, whatever the exit
+      code says (a wrapper script can lose the runner's code).
     """
     if not any(cmd.results_file in arg for step in cmd.steps for arg in step):
         return None
@@ -498,8 +503,18 @@ def results_problem(cmd: Prepared) -> str | None:
         root = ET.parse(file).getroot()
     except ET.ParseError:
         return "the test results file could not be read"
-    if root.tag == "test-run" and root.get("total") == "0":
+    if root.tag != "test-run":
+        return None
+    if root.get("total") == "0":
         return "no tests ran; does the filter match any test?"
+    counted = root.get("failed", "")
+    cases = sum(1 for case in root.iter("test-case") if case.get("result") == "Failed")
+    failed = max(int(counted) if counted.isdigit() else 0, cases)
+    if failed:
+        return "1 test failed" if failed == 1 else f"{failed} tests failed"
+    result = root.get("result", "")
+    if result.startswith("Failed"):
+        return f"the test run's own result is {result}"
     return None
 
 

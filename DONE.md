@@ -51,6 +51,7 @@ by a demo; a live run backs it where a test can't reach the real API.
 | Every model call is priced and logged as it ends (`model call 7 (scout): $0.03, run so far $0.41`); a failed run shows what the attempt spent, the failed step included, and an interrupted one logs it | cost meter tests | pre-F |
 | An incomplete orchestrator decision (a step without its brief, command or answer) goes back to the model with the problem named, up to twice, before the round fails | decision-fix tests | pre-F |
 | A test command that exits 0 but wrote no results file, an unreadable one, or one with 0 tests run is reported FAILED, not succeeded | results-file tests (`test_exit_0_without_test_results_is_a_failure`) | F |
+| A test command that exits 0 while its results file lists failed tests (by count, by case, or as the run's own result) is reported FAILED, and a verify chain stops there | results-file tests (`test_exit_0_with_failed_tests_is_a_failure`) | 2026-12-18 |
 | A finished run takes a follow-up on its thread (`nexus.resume --message`): the team sees the earlier requests, answers and reports; a new run can't start with one, and a waiting or failed run refuses one | follow-up tests; CLI follow-up test | post-F |
 | Each request, a follow-up included, gets its own rounds and budget; the printed cost shows the whole run and this request | `test_each_follow_up_gets_its_own_rounds_and_budget`; CLI cost test | post-F |
 | After an approved batch the project's `verify` commands run in order without asking, stop at the first failure, and use no rounds; a verify command must run without values from a model | verify tests; config tests | post-F |
@@ -62,13 +63,12 @@ by a demo; a live run backs it where a test can't reach the real API.
 
 A review on 2026-12-18 ran each case below against the code. Until they are
 fixed, the promises they touch don't fully hold. Remove a row when its fix and
-test land. (The three path defects found in the same review are fixed: see the
-2026-12-18 rows above.)
+test land. (The path defects and the tester's verdict found in the same review are
+fixed: see the 2026-12-18 rows above.)
 
 | Promise it breaks | What happens | Shown by |
 |---|---|---|
 | Cost counts cache writes | When the API reports cache writes by lifetime (5-minute, 1-hour), LangChain sets `cache_creation` to 0, so nexus prices those tokens as plain input (1x instead of 1.25x): cost is understated. Not yet confirmed against a live response | `cost_usd` on usage built by `langchain_anthropic` 1.7.5: $2.00 for 1M cache-write tokens on Sonnet 5.5, not $2.50 |
-| The tester's report has the result | A test command that exits 0 while its results file lists failed tests is reported "succeeded" (the failed tests are listed under it) | `commands.passed` on a results file with `failed="2"` |
 
 ## Slice F: the first real task (done)
 

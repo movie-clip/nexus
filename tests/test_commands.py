@@ -483,10 +483,49 @@ def test_exit_0_without_test_results_is_a_failure(tmp_path, results, problem):
     assert "succeeded" not in report
 
 
+@pytest.mark.parametrize(
+    ("results", "problem"),
+    [
+        (NUNIT, "2 tests failed"),
+        ('<test-run total="3" passed="2" failed="1" skipped="0"/>', "1 test failed"),
+        # No count on the run: the failed cases themselves are counted.
+        (
+            '<test-run total="1"><test-case fullname="T" result="Failed"/></test-run>',
+            "1 test failed",
+        ),
+        # NUnit marks the run Failed when something outside a test breaks (a fixture's setup).
+        (
+            '<test-run total="2" passed="2" failed="0" result="Failed(Child)"/>',
+            "the test run's own result is Failed(Child)",
+        ),
+    ],
+)
+def test_exit_0_with_failed_tests_is_a_failure(tmp_path, results, problem):
+    """A runner or wrapper script can exit 0 after tests failed; the results file decides."""
+    cmd = results_command(tmp_path, results)
+    report = commands.summarize(cmd, Outcome(0, 1, 1), [])
+    assert f"Result: FAILED, exit code 0, after 1 s: {problem}" in report
+    assert "succeeded" not in report
+    assert not commands.passed(cmd, Outcome(0, 1, 1))
+
+
+def test_a_results_file_in_another_format_leaves_the_exit_code_to_decide(tmp_path):
+    cmd = results_command(tmp_path, '<testsuites failed="0" result="Failed"/>')
+    assert commands.results_problem(cmd) is None
+    assert commands.passed(cmd, Outcome(0, 1, 1))
+
+
+def test_a_nonzero_exit_is_reported_as_it_is(tmp_path):
+    report = commands.summarize(results_command(tmp_path, NUNIT), Outcome(2, 1, 1), [])
+    assert "Result: FAILED, exit code 2, after 1 s\n" in report
+
+
 def test_exit_0_with_tests_run_succeeds(tmp_path):
-    results = '<test-run total="2" passed="2" failed="0" skipped="0"/>'
-    report = commands.summarize(results_command(tmp_path, results), Outcome(0, 1, 1), [])
+    results = '<test-run total="2" passed="2" failed="0" skipped="0" result="Passed"/>'
+    cmd = results_command(tmp_path, results)
+    report = commands.summarize(cmd, Outcome(0, 1, 1), [])
     assert "Result: succeeded, exit code 0, after 1 s" in report
+    assert commands.passed(cmd, Outcome(0, 1, 1))
     assert "Tests: 2 run, 2 passed" in report
 
 

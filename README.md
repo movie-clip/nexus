@@ -193,6 +193,8 @@ filter = { pattern = "[A-Za-z_][A-Za-z0-9_.]*", description = "..." }
   results file, an unreadable one, or one with 0 tests run, the report says
   FAILED and why: the tests didn't run or didn't finish (a launcher that
   returns early), or the filter matched nothing (Unity exits 0 for that too).
+  A results file that lists failed tests means FAILED too, whatever the exit
+  code says (a wrapper script can lose the test runner's code).
 
 ## Tracing
 
