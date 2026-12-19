@@ -233,6 +233,9 @@ prints). Setting it up, starting and stopping it:
 
 - Tracing is on when `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` and
   `LANGFUSE_BASE_URL` are in nexus's `.env`; comment them out to turn it off.
+  To turn it off for one run, set `LANGFUSE_TRACING_ENABLED` to `false` in
+  the terminal first (the Langfuse SDK's own switch; the tests set it, so they
+  never write to your Langfuse).
   Only `nexus` and `nexus.run`/`nexus.resume` runs are traced, not runs
   started in `langgraph dev`.
 - Each start or resume is one trace, named after the pipeline (`team`,

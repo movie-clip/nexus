@@ -2,6 +2,8 @@
 masked, and a Langfuse that is down never fails a run."""
 
 import functools
+import subprocess
+import sys
 import time
 import uuid
 
@@ -26,6 +28,7 @@ def langfuse_keys(monkeypatch):
     monkeypatch.setenv("LANGFUSE_SECRET_KEY", "sk-lf-test")
     monkeypatch.setenv("LANGFUSE_BASE_URL", "http://127.0.0.1:9")  # local; spans stay in memory
     monkeypatch.setenv("ANTHROPIC_API_KEY", SECRET)
+    monkeypatch.delenv("LANGFUSE_TRACING_ENABLED", raising=False)  # the tests' default is "false"
     yield public_key
     get_client(public_key=public_key).shutdown()
 
@@ -61,6 +64,37 @@ def test_tracing_is_off_without_a_base_url(langfuse_keys, monkeypatch):
     monkeypatch.setenv("LANGFUSE_BASE_URL", "")
     assert not tracing.enabled()
     assert tracing.run_config("t", "team", resumed=False) == {}
+
+
+def test_tracing_is_off_when_the_langfuse_switch_says_so(langfuse_keys, monkeypatch):
+    # LANGFUSE_TRACING_ENABLED is the Langfuse SDK's own switch; nexus reads it the same way.
+    assert tracing.enabled()
+    for off in ("false", "False"):
+        monkeypatch.setenv("LANGFUSE_TRACING_ENABLED", off)
+        assert not tracing.enabled()
+        assert tracing.run_config("t", "team", resumed=False) == {}
+    monkeypatch.setenv("LANGFUSE_TRACING_ENABLED", "true")
+    assert tracing.enabled()
+
+
+def test_a_process_the_tests_start_has_tracing_off(tmp_path):
+    # A started nexus fills in from its .env whatever its environment doesn't
+    # set, and that .env can hold the keys of the user's real Langfuse. So the
+    # tests' "tracing off" has to reach a child process: an empty variable
+    # doesn't on Windows (it isn't passed on, and .env fills it back in).
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        "LANGFUSE_PUBLIC_KEY=pk-lf-x\nLANGFUSE_SECRET_KEY=sk-lf-x\n"
+        "LANGFUSE_BASE_URL=http://127.0.0.1:9\n"
+    )
+    code = (
+        "import sys; from dotenv import load_dotenv; from nexus import tracing; "
+        "load_dotenv(sys.argv[1], override=False); print(tracing.enabled())"
+    )
+    child = subprocess.run(
+        [sys.executable, "-c", code, str(env_file)], capture_output=True, text=True, timeout=60
+    )
+    assert child.stdout.strip() == "False", child.stderr
 
 
 def test_run_is_traced_down_to_the_specialists_tool_calls(project, tmp_path, spans):  # noqa: F811

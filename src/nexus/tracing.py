@@ -2,7 +2,9 @@
 
 Tracing is on when LANGFUSE_PUBLIC_KEY, LANGFUSE_SECRET_KEY and
 LANGFUSE_BASE_URL are all set (nexus reads them from its .env). Without the
-URL the SDK would send traces to Langfuse's cloud, so tracing stays off. Each
+URL the SDK would send traces to Langfuse's cloud, so tracing stays off. It is
+also off when LANGFUSE_TRACING_ENABLED, the Langfuse SDK's own switch, is
+"false": that turns it off for one run without editing .env. Each
 start or resume of a run becomes one trace: every node, model call and tool
 call inside it, the specialists' included. A run and its resumes share a
 Langfuse session named after the thread id.
@@ -22,12 +24,16 @@ from dotenv import dotenv_values
 
 ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
 KEYS = ("LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY", "LANGFUSE_BASE_URL")
+SWITCH = "LANGFUSE_TRACING_ENABLED"
 SECRET_NAME = re.compile(r"KEY|SECRET|TOKEN|PASSWORD", re.IGNORECASE)
 MASK = "[secret]"
 
 
 def enabled() -> bool:
-    return all(os.environ.get(k) for k in KEYS)
+    """Whether runs are traced: the three settings are there, and the SDK's
+    switch isn't "false" (read the way the SDK reads it, so the two agree)."""
+    switched_on = os.environ.get(SWITCH, "true").lower() != "false"
+    return switched_on and all(os.environ.get(k) for k in KEYS)
 
 
 def secret_values() -> list[str]:
