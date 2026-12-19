@@ -67,7 +67,7 @@ by a demo; a live run backs it where a test can't reach the real API.
 | Each request, a follow-up included, gets its own rounds and budget; the printed cost shows the whole run and this request | `test_each_follow_up_gets_its_own_rounds_and_budget`; CLI cost test | post-F |
 | After an approved batch the project's `verify` commands run in order without asking, stop at the first failure, and use no rounds; a verify command must run without values from a model | verify tests; config tests | post-F |
 | Each specialist carries only its role's skills, read-only and never part of a batch, and its prompt names only those | skills tests; paid A/B on impact, 2026-10-09 | post-F |
-| The engineer is told that one response's tool calls run at the same time, so it changes each file at most once per response | prompt test; still to confirm in the traces of the next real run | post-F |
+| The engineer is told that one response's tool calls run at the same time, so it changes each file at most once per response | prompt test; traces of the two real runs of 2026-12-19 (impact and portfolio): no response changed a file twice | post-F |
 | `nexus.resume` finds the run's pipeline from any folder | `test_resume_finds_the_pipeline_from_any_folder` | post-F |
 
 ## Open defects
