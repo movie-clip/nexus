@@ -50,12 +50,7 @@ def test_agent_reads_project_files(project):
     assert messages[-1].text == "2 meters"
 
 
-def test_it_cannot_start_a_sub_agent(project):
-    """Which file tools it has: ``tests/test_agent_tools.py``."""
-    call = tool_call("task", description="write /new.txt", subagent_type="general-purpose")
-    messages = run_agent(project, scripted(call, final("tried")))
-    assert tool_results(messages)[0] == "Error: the task tool is not available."
-    assert not (project / "new.txt").exists()
+# Which tools it has, and that it can't start a sub-agent: tests/test_agent_tools.py.
 
 
 def test_read_only_permissions_deny_writes_on_their_own(project):

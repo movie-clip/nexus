@@ -3,12 +3,18 @@
 import logging
 import shutil
 import tempfile
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from deepagents import FilesystemPermission, create_deep_agent
+from deepagents import (
+    FilesystemPermission,
+    GeneralPurposeSubagentProfile,
+    HarnessProfile,
+    create_deep_agent,
+    register_harness_profile,
+)
 from deepagents.backends import CompositeBackend, FilesystemBackend, StateBackend
 from deepagents.backends.protocol import BackendProtocol
 from deepagents.middleware import FilesystemMiddleware
@@ -17,12 +23,11 @@ from langchain.agents.middleware import (
     AgentMiddleware,
     ModelCallLimitMiddleware,
     ModelRequest,
-    ToolCallRequest,
 )
 from langchain_core.callbacks import get_usage_metadata_callback
 from langchain_core.exceptions import ModelRefusalError
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import HumanMessage, ToolMessage
+from langchain_core.messages import HumanMessage
 
 from nexus.models import cost_usd
 from nexus.project_fs import Private, ProjectFiles
@@ -35,10 +40,21 @@ log = logging.getLogger("nexus.agents")
 # ``execute``, the shell, is on neither list.
 READ_TOOLS: list[FsToolName] = ["ls", "read_file", "glob", "grep"]
 ENGINEER_TOOLS: list[FsToolName] = [*READ_TOOLS, "write_file", "edit_file", "delete"]
-# Deep Agents' built-in helper that starts a sub-subagent. nexus's orchestrator
-# already delegates; a hidden second layer would add cost that no step limit
-# counts (it doesn't inherit the agent's middleware).
-SUBAGENT_TOOL = "task"
+
+# Deep Agents also gives an agent a `task` tool, which starts a sub-agent.
+# nexus's orchestrator already delegates, and a second layer under a specialist
+# would make model calls that no step limit counts (a sub-agent doesn't inherit
+# the agent's middleware). The documented way to run without it: switch off the
+# default sub-agent on the harness profile, and pass no `subagents`. A profile
+# belongs to a model provider, for the whole process, not to one agent. So
+# these are the providers of the models nexus's agents run on, and `built`
+# checks every agent: on a model from another provider the tool would be back.
+MODEL_PROVIDERS = ("anthropic",)
+for _provider in MODEL_PROVIDERS:
+    register_harness_profile(
+        _provider,
+        HarnessProfile(general_purpose_subagent=GeneralPurposeSubagentProfile(enabled=False)),
+    )
 
 # The project's own agent instructions, loaded as memory when present, so nexus
 # itself carries nothing project-specific.
@@ -130,30 +146,27 @@ def file_tools(
     return FilesystemMiddleware(backend=backend, tools=names, permissions=permissions)
 
 
-class HideTools(AgentMiddleware):
-    """Take some tools away from this agent: not offered, and refused if called.
+def built(agent: Any, name: str, tools: Collection[str]) -> Any:
+    """The agent, once its tools are checked: it must have exactly ``tools``,
+    offered to the model or not. ``RuntimeError`` otherwise, before it runs.
 
-    For ``task`` only; file tools are chosen with ``file_tools``.
+    Which tools Deep Agents gives an agent depends partly on a profile it
+    looks up by the model's provider (``MODEL_PROVIDERS``), so the lists in
+    this module alone don't prove what an agent ends up with.
     """
-
-    def __init__(self, names: frozenset[str]) -> None:
-        super().__init__()
-        self.names = names
-
-    def wrap_model_call(self, request: ModelRequest, handler: Callable):
-        tools = [t for t in request.tools if _tool_name(t) not in self.names]
-        return handler(request.override(tools=tools))
-
-    def wrap_tool_call(self, request: ToolCallRequest, handler: Callable):
-        name = request.tool_call["name"]
-        if name in self.names:
-            return ToolMessage(
-                content=f"Error: the {name} tool is not available.",
-                tool_call_id=request.tool_call["id"],
-                name=name,
-                status="error",
-            )
-        return handler(request)
+    try:
+        has = sorted(agent.nodes["tools"].bound.tools_by_name)
+    except (KeyError, AttributeError, TypeError) as exc:
+        raise RuntimeError(
+            f"can't read the tools of the {name} agent ({exc!r}), so it is not run"
+        ) from exc
+    if has != sorted(tools):
+        raise RuntimeError(
+            f"the {name} agent has the tools {has}, not {sorted(tools)}. Deep Agents picks "
+            "some of an agent's tools by its model's provider, and nexus sets that up for "
+            f"{', '.join(MODEL_PROVIDERS)} (nexus.agents.MODEL_PROVIDERS)."
+        )
+    return agent
 
 
 # For every prompt that asks for `path:line` citations. Deep Agents' read_file
@@ -209,12 +222,6 @@ class StepLimit(AgentMiddleware):
         return [hard_stop, self]
 
 
-def _tool_name(tool) -> str | None:
-    if isinstance(tool, dict):
-        return tool.get("name")
-    return getattr(tool, "name", None)
-
-
 def existing_dir(path: str) -> str:
     """Pydantic validator for a ``project`` input: an existing directory."""
     resolved = Path(path).expanduser().resolve()
@@ -239,7 +246,7 @@ def read_only_agent(
       a path means, so no spelling or link reaches outside the project;
     * it has the four read tools only (``READ_TOOLS``), and every write is
       denied by permission anyway;
-    * it can't start sub-subagents (Deep Agents' ``task`` helper is taken away);
+    * it can't start sub-agents: it has no ``task`` tool (``MODEL_PROVIDERS``);
     * there is no shell tool;
     * secrets files (``nexus.project_fs.is_secret``: ``.env``, key files) and
       the project's ``private`` files are unreadable, under any name that
@@ -252,21 +259,18 @@ def read_only_agent(
     private = private or Private()
     backend = with_scratch(ProjectFiles(project, private), skills)
     permissions = READ_ONLY_PERMISSIONS + no_reading(private)
-    return create_deep_agent(
+    agent = create_deep_agent(
         model=model,
         system_prompt=system_prompt,
         backend=backend,
         permissions=permissions,
-        middleware=[
-            file_tools(backend, READ_TOOLS, permissions),
-            HideTools(frozenset({SUBAGENT_TOOL})),
-            *limit.middleware(),
-        ],
+        middleware=[file_tools(backend, READ_TOOLS, permissions), *limit.middleware()],
         memory=MEMORY_FILES,
         name=name,
         checkpointer=NO_SAVED_STEPS,
         **skill_options(skills),
     )
+    return built(agent, name, READ_TOOLS)
 
 
 def engineer_permissions(private: Private) -> list[FilesystemPermission]:
@@ -313,17 +317,13 @@ def staged_engineer(
         system_prompt=system_prompt,
         backend=files,
         permissions=permissions,
-        middleware=[
-            file_tools(files, ENGINEER_TOOLS, permissions),
-            HideTools(frozenset({SUBAGENT_TOOL})),
-            *limit.middleware(),
-        ],
+        middleware=[file_tools(files, ENGINEER_TOOLS, permissions), *limit.middleware()],
         memory=MEMORY_FILES,
         name="engineer",
         checkpointer=NO_SAVED_STEPS,
         **skill_options(skills),
     )
-    return agent, backend
+    return built(agent, "engineer", ENGINEER_TOOLS), backend
 
 
 def run_agent(agent, message: str, limit: StepLimit) -> tuple[str, float]:

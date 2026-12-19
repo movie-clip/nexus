@@ -144,21 +144,6 @@ def test_a_limit_must_allow_one_call():
         StepLimit(0)
 
 
-def test_hide_tools_also_hides_tools_given_as_dicts():
-    from langchain.agents.middleware import ModelRequest
-
-    from nexus.agents import HideTools
-
-    seen = []
-    request = ModelRequest(
-        model=scripted(),
-        messages=[],
-        tools=[{"name": "task", "description": "d"}, {"name": "grep", "description": "d"}],
-    )
-    HideTools(frozenset({"task"})).wrap_model_call(request, lambda r: seen.append(r.tools))
-    assert seen == [[{"name": "grep", "description": "d"}]]
-
-
 # --- replies that ended early ---------------------------------------------------------
 
 

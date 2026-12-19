@@ -68,6 +68,11 @@ class ScriptedModel(GenericFakeChatModel):
     seen_tool_choice: list = []
     seen_prompts: list[list] = []
 
+    def _get_ls_params(self, stop=None, **kwargs):
+        # A stand-in for Claude: Deep Agents picks a model's harness profile by
+        # the provider it reports here (nexus.agents.MODEL_PROVIDERS).
+        return {**super()._get_ls_params(stop=stop, **kwargs), "ls_provider": "anthropic"}
+
     def bind_tools(self, tools, **kwargs):
         self.seen_tools.append([getattr(t, "name", None) or t.get("name") for t in tools])
         self.seen_tool_choice.append(kwargs.get("tool_choice"))

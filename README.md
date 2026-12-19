@@ -147,7 +147,13 @@ read, glob and grep inside `--project` and nothing else. They have those four
 tools and no other file tool (Deep Agents' allowlist for its file tools; the
 engineer's list adds write, edit and delete), writes are denied by permission
 rules anyway, paths outside the project are blocked, secrets files are
-unreadable, and no agent has a shell. For every agent the real file a
+unreadable, and no agent has a shell. No agent can start sub-agents either:
+Deep Agents' `task` tool is switched off the way its docs give, on the harness
+profile, which belongs to a model provider (`MODEL_PROVIDERS` in
+`src/nexus/agents.py`, today `anthropic`). nexus checks the tools of every
+agent it builds and stops the run if they aren't exactly the expected ones,
+so with a model from a provider not listed there the run fails, with a
+message that says so, at the first step that builds an agent. For every agent the real file a
 path means is what counts (`src/nexus/project_fs.py`): another spelling of
 `.env`, a drive path or a link out of the project is refused. The
 project's own `AGENTS.md` / `CLAUDE.md` are loaded when present.
