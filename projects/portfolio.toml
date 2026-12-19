@@ -13,10 +13,20 @@
 path = "C:/projects/investments/portfolio"
 
 # Files no agent may open, list or search: the brokerage statements and exports
-# (PDF and CSV, in docs/ and in the project folder itself), the raw data and
-# the app's runtime data. What an agent reads goes to the model's API and into
-# the traces. The format: README, "Private files".
-private = ["docs/**/*.pdf", "docs/**/*.csv", "*.pdf", "data/raw", ".runtime-data"]
+# (PDF and CSV, in docs/ and in the project folder itself), the raw data, what
+# is derived from it (curated, duckdb, exports) and the app's runtime data.
+# What an agent reads goes to the model's API and into the traces. The format:
+# README, "Private files".
+private = [
+    "docs/**/*.pdf",
+    "docs/**/*.csv",
+    "*.pdf",
+    "data/raw",
+    "data/curated",
+    "data/duckdb",
+    "data/exports",
+    ".runtime-data",
+]
 
 # Run in order, without asking, after every approved engineer batch.
 verify = ["typecheck"]
