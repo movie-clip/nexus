@@ -101,6 +101,8 @@ def test_a_fix_verdict_sends_the_engineer_back_to_its_batch_before_the_user_is_a
         "findings": FIXED_FINE,
         "fixed": True,
         "fix": False,
+        "unasked": False,
+        "why_asked": "",
     }
     assert (project / "Jump.cs").read_bytes() == ORIGINAL.encode()  # nothing written yet
 
@@ -117,7 +119,7 @@ def test_the_engineer_is_given_the_findings_and_its_batch_staged_again(project):
     assert message == (
         f"{BRIEF}\n\n"
         "<review>\n"
-        "You staged a batch for this brief. Before the user sees it, a reviewer who has not "
+        "You staged a batch for this brief. Before it is applied, a reviewer who has not "
         "seen your reasoning checked it against the brief, and found problems:\n\n"
         f"{PROBLEM}\n\n"
         "Your batch is staged again: /Jump.cs. `read_file` shows your versions. Check each "
@@ -135,8 +137,7 @@ def test_the_engineer_is_given_the_findings_and_its_batch_staged_again(project):
     }
     first_review = result.state["reports"][1]["report"]
     assert first_review == (
-        "The review found problems; the engineer is sent to fix its batch before the user "
-        f"is asked.\n\n{PROBLEM}"
+        f"The review found problems; the engineer is sent to fix its batch first.\n\n{PROBLEM}"
     )
 
 
@@ -189,6 +190,8 @@ def test_there_is_only_one_fix_round_for_a_batch(project):
         "findings": STILL_WRONG,
         "fixed": True,
         "fix": False,
+        "unasked": False,
+        "why_asked": "",
     }
     assert "+    float Speed = 13f;" in result.waiting_for["diff"]
 
@@ -266,6 +269,8 @@ def test_no_fix_round_once_the_budget_is_spent(project):
         "findings": PROBLEM,
         "fixed": False,
         "fix": False,
+        "unasked": False,
+        "why_asked": "",
     }
     assert "+    float Speed = 12f;" in result.waiting_for["diff"]
 
@@ -296,6 +301,8 @@ def test_an_ok_verdict_goes_straight_to_the_user(project):
         "findings": "Fine.",
         "fixed": False,
         "fix": False,
+        "unasked": False,
+        "why_asked": "",
     }
 
 

@@ -439,7 +439,7 @@ def test_the_orchestrator_is_told_that_batch_is_kept(project):
     assert "changed on disk after staging: /Jump.cs" in sent
     assert "The batch is kept: an engineer sent now starts from it" in sent
     prompt = " ".join(team.ORCHESTRATOR.prompt.split())
-    assert "If an approved batch was not applied because files changed on disk" in prompt
+    assert "If a batch was not applied because files changed on disk" in prompt
 
 
 def test_a_file_put_back_before_the_next_engineer_is_staged_again(project):

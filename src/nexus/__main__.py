@@ -14,6 +14,12 @@ prints them as one diff; nothing is written until you approve with
 same pause comes before the tester runs a build or test command, unless the
 project's config (``projects/<name>.toml``) sets that command to run without asking.
 
+A project's config may also say ``changes = "auto"``. Then a batch whose review
+found no problems is written without that pause, and the run ends by naming
+the files it wrote this way. You are still asked, and told why, when the batch
+deletes a file, was not reviewed or was faulted by its review, or when the
+project is not in git or held uncommitted changes as the run started.
+
 A finished team run takes a follow-up on the same thread, e.g. to approve a
 plan it proposed: ``python -m nexus.resume --thread <id> --message "..."``.
 
@@ -105,6 +111,8 @@ def show(result: RunResult, as_json: bool = False, saved: bool = False) -> int:
         print(asked.get("summary", ""))
         if asked.get("review"):  # a batch's review, before the question about it
             print(f"\n{asked['review']}")
+        if asked.get("why"):  # the project lets batches be written without asking
+            print(f'\nAsked although the project sets changes = "auto": {asked["why"]}.')
         print(f"\n{asked.get('question', 'Waiting for a decision.')}\n")
         print(asked.get("diff") or asked.get("command", ""))
     cost = result.state.get("cost_usd", 0.0)
@@ -127,6 +135,16 @@ def show(result: RunResult, as_json: bool = False, saved: bool = False) -> int:
         at = f"commit {revision['commit']}" if revision["commit"] else "no git commit"
         changes = ", with uncommitted changes" if revision["dirty"] else ""
         print(f"project: {at}{changes}", file=sys.stderr)
+    unasked = sorted({path for batch in result.state.get("unasked", []) for path in batch})
+    if unasked:
+        # What this request wrote that the user was not shown first (team runs).
+        files = "1 file" if len(unasked) == 1 else f"{len(unasked)} files"
+        print(
+            f'Written without asking (the project sets changes = "auto"): {files}\n'
+            + "".join(f"  {path}\n" for path in unasked)
+            + f'See the changes: git -C "{result.state["project"]}" status',
+            file=sys.stderr,
+        )
     resume = f"python -m nexus.resume --thread {result.thread_id}"
     if result.status == "waiting":
         print(

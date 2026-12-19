@@ -248,11 +248,11 @@ def test_an_approved_batch_is_verified_without_asking(project, tmp_path):
     roles = [r["role"] for r in result.state["reports"]]
     assert roles == ["engineer", "review", "user", "verify", "verify"]
     build, tests = result.state["reports"][3:]
-    assert build["brief"] == "Run automatically after the approved change: build"
+    assert build["brief"] == "Run automatically after the change was applied: build"
     assert "Command: build" in build["report"] and "Result: succeeded" in build["report"]
     assert "Command: tests" in tests["report"]
     assert (project / "tracked.txt").exists()  # ran without a pause
-    assert "Run automatically after the approved change: tests" in user_text(orch.calls[-1][1])
+    assert "Run automatically after the change was applied: tests" in user_text(orch.calls[-1][1])
 
 
 def test_a_batch_that_was_not_applied_is_not_verified(project, tmp_path):
@@ -307,7 +307,7 @@ def test_the_orchestrator_is_told_what_runs_automatically(project, tmp_path):
     with_verify(tmp_path, project, '["build"]')
     orch = ScriptedOrchestrator(decide("finish", answer="a"))
     start(project, make_graph(tmp_path, orch))
-    assert "Run automatically after each approved change: build" in user_text(orch.calls[0][1])
+    assert "Run automatically after each applied change: build" in user_text(orch.calls[0][1])
 
 
 def test_a_verify_command_that_cannot_start_is_reported(project, tmp_path, monkeypatch):

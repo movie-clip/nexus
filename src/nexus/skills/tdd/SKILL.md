@@ -31,6 +31,6 @@ When the shape of that interface is itself in question (how deep the module is, 
 
 ## Rules of the loop
 
-- **Test before code.** You can't run tests yourself: they run after the user approves your changes. So for each slice, write the test first, as a test that would fail against the code before your change, then only enough code to pass it. Don't anticipate future tests or add speculative features.
+- **Test before code.** You can't run tests yourself: they run after your changes are applied to the project. So for each slice, write the test first, as a test that would fail against the code before your change, then only enough code to pass it. Don't anticipate future tests or add speculative features.
 - **One slice at a time.** One seam, one test, one minimal implementation per cycle.
 - **Refactoring is not part of the loop.** It belongs to the review stage, not the red → green implementation cycle.

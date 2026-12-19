@@ -151,6 +151,8 @@ def test_the_impact_config_is_valid():
     config = commands.load_config(NEXUS_ROOT / "projects" / "impact.toml")
     assert set(config.commands) == {"compile", "unity-tests"}
     assert config.verify == ["compile"]
+    # The user's choice (2026-12-19): a reviewed batch is written without asking.
+    assert config.changes == "auto"
     tests = config.commands["unity-tests"]
     assert tests.approval == "auto"
     pattern = tests.params["filter"].pattern
@@ -168,6 +170,8 @@ def test_the_portfolio_config_is_valid():
     # The user's choice (2026-12-19): the type check runs without asking, after
     # every approved change too; the test suites still pause for an OK.
     assert config.verify == ["typecheck"]
+    # The user's choice (2026-12-19): it holds personal data, so every batch waits.
+    assert config.changes == "ask"
     assert {name: spec.approval for name, spec in config.commands.items()} == {
         "typecheck": "auto",
         "frontend-tests": "ask",
@@ -201,6 +205,8 @@ def test_the_los_tres_client_config_is_valid():
     # The user's choice (2026-12-19): the two checks that need nothing run after
     # every approved change; the test suites pause for an OK.
     assert config.verify == ["typecheck", "lint"]
+    # The user's choice (2026-12-19): a public repository, so every batch waits.
+    assert config.changes == "ask"
     assert {name: spec.approval for name, spec in config.commands.items()} == {
         "typecheck": "auto",
         "lint": "auto",

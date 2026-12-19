@@ -120,6 +120,8 @@ def test_a_batch_is_reviewed_before_the_user_is_asked(project):
         "findings": NO_PROBLEMS,
         "fixed": False,
         "fix": False,
+        "unasked": False,
+        "why_asked": "",
     }
     assert (project / "Jump.cs").read_bytes() == ORIGINAL.encode()  # nothing written yet
 
@@ -134,7 +136,7 @@ def test_the_orchestrator_reads_the_review_after_the_users_decision(project):
     told = user_text(orch.calls[-1][1])
     assert (
         '<report n="2" role="review">\n<brief>\n'
-        "Review the engineer's staged batch before the user is asked about it.\n</brief>\n"
+        "Review the engineer's staged batch before it is applied.\n</brief>\n"
         f"<result>\nThe review found no problems.\n\n{NO_PROBLEMS}\n</result>" in told
     )
 
@@ -277,10 +279,12 @@ def test_a_review_without_a_verdict_is_reported_as_no_review(project, reply, why
         "findings": f"the review ended without a verdict. {why}",
         "fixed": False,
         "fix": False,
+        "unasked": False,
+        "why_asked": "",
     }
     assert result.state["reports"][-1] == {
         "role": "review",
-        "brief": "Review the engineer's staged batch before the user is asked about it.",
+        "brief": "Review the engineer's staged batch before it is applied.",
         "report": expected,
     }
 
@@ -452,7 +456,13 @@ def test_the_verdict_is_the_models_structured_output_beside_the_four_read_tools(
     _, graph = one_change(reviewer)
     result = start(project, graph)
 
-    assert result.state["review"] == {**verdict, "fixed": False, "fix": False}
+    assert result.state["review"] == {
+        **verdict,
+        "fixed": False,
+        "fix": False,
+        "unasked": False,
+        "why_asked": "",
+    }
     (request,) = sent
     assert [tool["name"] for tool in request["tools"]] == ["ls", "read_file", "glob", "grep"]
     asked = request["output_config"]["format"]

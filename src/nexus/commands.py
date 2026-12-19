@@ -33,8 +33,17 @@ instead of ``run``:
     steps = [["dotnet", "restore"], ["dotnet", "build", "--no-restore"]]
 
 A project's ``verify = ["compile", ...]`` lists commands that run, in order and
-without asking, after every approved engineer batch; each must run without
-values from a model (every required param has a default).
+without asking, after every engineer batch written to the project; each must
+run without values from a model (every required param has a default).
+
+A project's ``changes`` says whether the user is asked before an engineer
+batch is written (``nexus.pipelines.team``):
+
+    changes = "auto"     # "ask" (the default): every batch waits for the user's OK
+
+With "auto", a batch whose review found no problems is written at once, unless
+it deletes a file or the project was not a git repository with nothing
+uncommitted when the run started; then the user is asked, and told why.
 
 Commands run with nexus's own secrets (the names in nexus's ``.env`` and any
 ``ANTHROPIC_*`` variable) removed from their environment, with no input, and
@@ -161,7 +170,9 @@ class ProjectConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     path: str
-    verify: list[str] = []  # run in order after every approved engineer batch
+    verify: list[str] = []  # run in order after every engineer batch written to the project
+    # "auto": a reviewed batch may be written without asking the user (pipelines.team)
+    changes: Literal["ask", "auto"] = "ask"
     private: list[str] = []  # globs for files no agent may open (project_fs.Private)
     commands: dict[str, CommandSpec] = {}
 
@@ -277,7 +288,7 @@ def describe(config: ProjectConfig | None) -> str:
         return "No commands are configured for this project, so the tester can't run anything."
     lines = []
     if config.verify:
-        lines.append(f"Run automatically after each approved change: {', '.join(config.verify)}")
+        lines.append(f"Run automatically after each applied change: {', '.join(config.verify)}")
     for name, spec in config.commands.items():
         lines.append(f"- {name}: {spec.description}")
         for pname, p in spec.params.items():

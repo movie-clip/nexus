@@ -16,6 +16,8 @@
 
     [-> fix -> review]: once, when the review's verdict is "fix"; a fix that leaves
     no changes reports back instead.
+    approve: left out where the project lets a reviewed batch be written without
+    asking; see below.
     verify: when one of its commands fails, undo -> recheck -> (reapply) come before
     the report back; see below.
 
@@ -59,7 +61,22 @@ report from "user". A batch that wasn't applied (rejected, or approved when a
 file had changed on disk) is kept in ``unapplied`` and staged again for the
 next engineer dispatch of the same request, which starts from it instead of
 from nothing; a follow-up request starts without it.
-After an approval, ``verify`` runs the project's ``verify`` commands (a
+
+Where the project's config says ``changes = "auto"`` (``nexus.commands``), a
+batch goes from ``review`` straight to ``apply``, without that pause, when all
+of this holds (``why_asked``): the review's verdict is "ok", the batch deletes
+no file, and the project was a git repository with nothing uncommitted when
+the run started, so git shows what the run changed and can take it back.
+Otherwise the user is asked as above and told what stopped it. ``review``
+makes the choice once and saves it with the review, so a step that is run
+again can't make it differently (LangChain's human-in-the-loop docs ask the
+same of a rule that decides which actions pause). The write is then a report
+from "apply", and the files the request wrote this way are kept in ``unasked``,
+for the user to be told at the end. This is the labs' advice: let an agent
+work freely inside set boundaries on what can be undone, and ask before what
+is hard to reverse.
+
+After a batch is written, ``verify`` runs the project's ``verify`` commands (a
 compile, say) in order without asking, stopping at the first failure; they
 report as "verify" and don't use up rounds. When one ran and failed, the
 project is not left holding a change that fails its own check: ``undo`` puts
@@ -68,7 +85,7 @@ what was written is never overwritten), and ``recheck`` runs that command once
 more on the restored project. If it passes there, the batch broke it: the
 batch stays undone and goes to ``unapplied``, for the engineer. If it does not
 pass there either, nothing shows the batch broke it, so ``reapply`` writes the
-batch again, as the user approved it. A command that could not run or timed
+batch again. A command that could not run or timed
 out undoes nothing. Each of these is its own step, so a run that stops between
 them resumes at the right one. Specialists see only
 their brief; the orchestrator sees every brief and report. Each specialist
@@ -167,14 +184,17 @@ the engineer's reasoning; the result is a report from "review". If it found \
 problems, the engineer fixes its batch once (a report from "fix") and the \
 batch is reviewed again. The user reads the last review beside the batch. The user \
 approves (it is applied to the project) or rejects it with a note. You then \
-get the outcome as a report from "user". The engineer cannot run builds or tests.
+get the outcome as a report from "user". Some projects let a batch be applied \
+without asking the user when its review found no problems: you then get a \
+report from "apply" instead. The user has not seen such a batch, so your final \
+answer is where they learn what it changed. The engineer cannot run builds or tests.
 - tester: runs one of the project's commands listed under <commands> (builds, \
 tests) and reports the result: errors, failed tests, files the command changed, \
 and the end of its output. Set `command` to its name and `args` to values for \
 its params (each must match the param's pattern; leave out a param to use its \
 default or skip it). Only the listed commands exist. The user may have to \
 approve the run, and may reject it with a note. Commands listed as run \
-automatically after each approved change need no tester round: their results \
+automatically after each applied change need no tester round: their results \
 arrive as reports from "verify".
 - finish: you write the final answer to the user.
 
@@ -182,7 +202,7 @@ Follow-ups: when <earlier_turns> is present, the user is continuing a \
 conversation with you: <request> is their new message and may refer to your \
 earlier answers (approving a plan you proposed, say). Each report names the \
 turn it was for. Reports from earlier turns are still evidence, but files \
-changed by approved batches since then may differ from what those reports saw.
+changed by applied batches since then may differ from what those reports saw.
 
 Limits: <rounds_left> is how many more steps you may take for this request, \
 and <budget> what this request has spent and has left, in US dollars. When either runs out, only \
@@ -193,7 +213,7 @@ How to decide:
 finish. A broad or high-stakes question: scout (again if a report leaves a \
 gap), then reviewer on your draft, then finish. A change: scout first unless \
 the request already names exactly what to change, then engineer.
-- After an approved change, read the "verify" reports; don't run those \
+- After an applied change, read the "verify" reports; don't run those \
 commands again. If no "verify" report came, check the change with the \
 tester's fastest build command when one exists. If a check fails because of \
 the change, send the engineer a brief with the exact errors; if it fails for \
@@ -203,7 +223,7 @@ report it in the answer.
 once more without it; the "verify" reports say how that went. If it passed \
 without the batch, the batch broke it and stays undone, so the project holds \
 none of the change: send the engineer a brief with the exact errors (it starts \
-from that batch, staged again, and its new batch needs the user's approval), \
+from that batch, staged again, and its new batch is reviewed like any other), \
 or finish and say the change was not made and why. If it did not pass without \
 the batch either, the command was failing before the change, and the batch \
 was written again. Compare its two reports: if the change added errors of its \
@@ -223,7 +243,7 @@ so the brief says what to change about that batch; if the whole approach was \
 wrong, tell it to undo the batch and start over. This holds within one \
 request: a batch rejected in an earlier request is gone, and the engineer \
 starts from the project as it is.
-- If an approved batch was not applied because files changed on disk, send the \
+- If a batch was not applied because files changed on disk, send the \
 engineer again, or finish and say why it stopped. The engineer starts from \
 that batch, staged again except for the changed files, so the brief asks it \
 to make its change to those files again as they are now. This too holds \
@@ -331,14 +351,14 @@ and read a file to check an edit only in a later response.
 - Don't write or change tests unless your brief asks for them. When it does, \
 read the tdd skill in full before writing any test and follow it, even when \
 the brief already lists the tests.
-- You cannot run commands, builds or tests; after the user approves your \
-batch, the project's checks (such as a compile) run automatically.
+- You cannot run commands, builds or tests; after your batch is applied to \
+the project, its checks (such as a compile) run automatically.
 
 Report, file by file, what you changed and why; anything you were unsure \
 about; and how to verify the change (what to build or test).""",
 )
 
-# The review every staged batch gets before the user is asked about it: a fixed
+# The review every staged batch gets before it is applied: a fixed
 # step, not one of the orchestrator's choices. Anthropic's guidance for a review
 # is someone "who didn't write the code", in a fresh context that hasn't seen
 # the author's reasoning, and it warns that "a reviewer that's asked to find
@@ -353,7 +373,7 @@ REVIEW = Role(
     prompt="""\
 You are the reviewer on an engineering team. An engineer has staged a change \
 to the project in your filesystem (`/` is the project root), and you check it \
-before the user is asked to approve it. You are given what the user asked for \
+before it is applied to the project. You are given what the user asked for \
 (<request>; it may refer to an earlier conversation you can't see), what the \
 engineer was told to do (<brief>), and the change (<diff>).
 
@@ -381,7 +401,8 @@ Your reply is the verdict. `verdict` is "fix" if you found at least one such \
 problem, otherwise "ok". `findings`, for "fix": each problem, with its file, \
 the code quoted, why it is wrong and what would be right; the engineer is \
 sent this text to fix its change, so it must stand on its own. For "ok": what \
-you checked, in a sentence or two. The user reads your findings beside the diff.
+you checked, in a sentence or two. The team's lead reads your findings, and \
+so does the user when they are asked about the change.
 
 Quote code instead of citing line numbers in a changed file: `grep` numbers \
 its lines as they are before the change.
@@ -389,7 +410,7 @@ its lines as they are before the change.
 You have read-only access and cannot change files.""",
 )
 
-REVIEW_BRIEF = "Review the engineer's staged batch before the user is asked about it."
+REVIEW_BRIEF = "Review the engineer's staged batch before it is applied."
 
 # What apply reports to the route after it: only a written batch is verified.
 APPLIED, NOT_APPLIED = "applied", "not_applied"
@@ -440,8 +461,9 @@ class FinalDecision(BaseModel):
 
 class Report(TypedDict):
     # A specialist; "user" for an approval outcome; "review" for the review of
-    # a staged batch and "fix" for the engineer's fix round after it; "verify"
-    # for a command run after an approved change.
+    # a staged batch and "fix" for the engineer's fix round after it; "apply"
+    # for a batch written without asking the user; "verify" for a command run
+    # after a batch was written.
     role: str
     brief: str
     report: str
@@ -491,7 +513,9 @@ class TeamState(BaseState, total=False):
     # The review of the pending batch: {"verdict": "ok" | "fix", "findings": str,
     # "fixed": bool, "fix": bool}. For a batch that was not reviewed, "verdict"
     # is "" and "findings" says why. "fixed": the batch has had its fix round;
-    # "fix": a fix round follows this review.
+    # "fix": a fix round follows this review. "unasked": the batch is written
+    # without asking the user; "why_asked": what stopped that, in a project
+    # that allows it (``why_asked``).
     review: dict
     # The last batch the user decided on that wasn't applied: rejected, or
     # approved when a file had changed on disk. With their note:
@@ -499,12 +523,16 @@ class TeamState(BaseState, total=False):
     # engineer dispatch, then cleared; also cleared when a follow-up request starts.
     # A batch that was written and then undone, because a verify command failed
     # with it and passed without it, is kept here too, with "undone": that
-    # command's name.
+    # command's name. "unasked": the user was not asked about it (then
+    # "approved" says only that it was cleared to be written).
     unapplied: dict
     # The batch apply wrote, while its verify commands run: {"batch": [...],
-    # "folders": [...]}, the folders being those the batch created. What undo
-    # puts back.
+    # "folders": [...], "unasked": bool}, the folders being those the batch
+    # created. What undo puts back.
     applied: dict
+    # The files of each batch the current request wrote without asking the user
+    # and the project still holds, oldest first: what the user is told at the end.
+    unasked: list[list[str]]
     # A verify command that ran and failed with the batch in the project:
     # {"check": its name}, and once it ran again without the batch and did not
     # pass, "again": FAILED or NO_RESULT.
@@ -545,9 +573,10 @@ def turn_start(state: TeamState) -> tuple[int, float]:
 
 def rounds_used(state: TeamState) -> int:
     """Dispatches the orchestrator chose for the current request; approval
-    outcomes, reviews of a batch, their fix rounds and verify runs don't count."""
+    outcomes, reviews of a batch, their fix rounds, writes without asking and
+    verify runs don't count."""
     reports = state.get("reports", [])[turn_start(state)[0] :]
-    return sum(1 for r in reports if r["role"] not in ("user", "review", "fix", "verify"))
+    return sum(1 for r in reports if r["role"] not in ("user", "review", "fix", "apply", "verify"))
 
 
 @dataclass(frozen=True)
@@ -648,9 +677,15 @@ def earlier_batch_note(unapplied: dict, staged: list[str], skipped: list[str]) -
     changed = ", ".join(skipped)
     not_staged = f"Not staged again, because the project's file changed since: {changed}."
     check = unapplied.get("undone")
+    unasked = bool(unapplied.get("unasked"))
     if check:
+        written = (
+            "It was written without the user being asked"
+            if unasked
+            else "The user approved it and it was written"
+        )
         lines = [
-            "You staged a batch for this work earlier. The user approved it and it was written, "
+            f"You staged a batch for this work earlier. {written}, "
             f"but the project's check `{check}` then failed with it and passed without it. So "
             "the batch was undone: the project is as it was before your batch."
         ]
@@ -663,15 +698,21 @@ def earlier_batch_note(unapplied: dict, staged: list[str], skipped: list[str]) -
         if skipped:
             lines.append(f"{not_staged} Read each as it is now and make your change to it again.")
     elif unapplied["approved"]:
+        cleared = (
+            "It was to be written without the user being asked"
+            if unasked
+            else "The user approved it"
+        )
         lines = [
-            "You staged a batch for this work earlier. The user approved it, but none of it "
+            f"You staged a batch for this work earlier. {cleared}, but none of it "
             "was written, because a file in it had changed on disk by then."
             + (f' Their note: "{note}"' if note else "")
         ]
         if staged:
+            keep = "Keep them" if unasked else "The user approved them, so keep them"
             lines.append(
                 f"Staged again: {', '.join(staged)}. `read_file` shows your earlier versions. "
-                "The user approved them, so keep them unless the brief above says otherwise."
+                f"{keep} unless the brief above says otherwise."
             )
         if skipped:
             lines.append(f"{not_staged} Read each as it is now and make your change to it again.")
@@ -720,8 +761,7 @@ def review_text(review: dict) -> str:
         return f"The review found no problems.\n\n{findings}"
     if review["fix"]:
         return (
-            "The review found problems; the engineer is sent to fix its batch before the user "
-            f"is asked.\n\n{findings}"
+            f"The review found problems; the engineer is sent to fix its batch first.\n\n{findings}"
         )
     return (
         "The review found problems. They are not fixed: the request's budget is spent."
@@ -743,7 +783,7 @@ def review_fix_note(findings: str, staged: list[str], skipped: list[str]) -> str
         else ""
     )
     lines = [
-        "You staged a batch for this brief. Before the user sees it, a reviewer who has not "
+        "You staged a batch for this brief. Before it is applied, a reviewer who has not "
         "seen your reasoning checked it against the brief, and found problems:",
         "",
         findings,
@@ -759,6 +799,39 @@ def review_fix_note(findings: str, staged: list[str], skipped: list[str]) -> str
             "Read each as it is now and make your change to it again."
         )
     return "\n".join(["<review>", *lines, "</review>"])
+
+
+def start_revision(state: TeamState) -> Revision:
+    """Where the project stood when the run began: at its first request."""
+    turns = state.get("turns", [])
+    return turns[0]["revision"] if turns else state["revision"]
+
+
+def why_asked(state: TeamState, verdict: str, batch: list[ChangeDict]) -> list[str]:
+    """What stops a batch from being written without asking the user, in a
+    project whose config allows that; empty when nothing does.
+
+    Each is something a wrong "yes" would make hard to take back or to see:
+    a batch nobody checked or that its review faulted, a deleted file, and a
+    project where git can't show what the run changed, because it held other
+    uncommitted changes when the run began or is not in git at all. A
+    follow-up counts from the run's first request: the run's own changes
+    since then don't stop it.
+    """
+    reasons = []
+    if not verdict:
+        reasons.append("the batch was not reviewed")
+    elif verdict != "ok":
+        reasons.append("the review still found problems")
+    deleted = [change["path"] for change in batch if change["after"] is None]
+    if deleted:
+        reasons.append(f"the batch deletes {', '.join(deleted)}")
+    revision = start_revision(state)
+    if revision["commit"] is None:
+        reasons.append("the project is not in a git repository with a commit")
+    elif revision["dirty"]:
+        reasons.append("the project had uncommitted changes when this run started")
+    return reasons
 
 
 def unified_diff(batch: list[ChangeDict]) -> str:
@@ -868,6 +941,7 @@ def build(
             # A batch that wasn't applied belongs to the request it was made
             # for (the user's decision, 2026-12-18): a new request starts without it.
             "unapplied": {},
+            "unasked": [],
         }
 
     def read_only(role: str):
@@ -957,7 +1031,8 @@ def build(
         }
 
     def review(state: TeamState) -> dict:
-        """Check the engineer's staged batch before the user is asked about it."""
+        """Check the engineer's staged batch before it is applied, and settle
+        whether the user is asked about it."""
         batch = state["pending"]
         fixed = bool(state.get("review", {}).get("fixed"))  # the batch has had its fix round
         limits = Limits.of(state)
@@ -995,8 +1070,21 @@ def build(
                         findings = f"the review ended without a verdict. {notes}".strip()
         # One fix round a batch, and none the request's budget can't pay for.
         fix_next = verdict == "fix" and not fixed and limits.money_left - cost > 0
-        outcome = {"verdict": verdict, "findings": findings, "fixed": fixed, "fix": fix_next}
-        log.info("review verdict=%s fix=%s", verdict or "none", fix_next)
+        # Settled here, once, and saved: apply and the pause only read it.
+        project_config = commands.find_config(state["project"], projects_dir)
+        allowed = project_config is not None and project_config.changes == "auto"
+        reasons = why_asked(state, verdict, batch) if allowed and not fix_next else []
+        outcome = {
+            "verdict": verdict,
+            "findings": findings,
+            "fixed": fixed,
+            "fix": fix_next,
+            "unasked": allowed and not fix_next and not reasons,
+            "why_asked": "; ".join(reasons),
+        }
+        log.info(
+            "review verdict=%s fix=%s unasked=%s", verdict or "none", fix_next, outcome["unasked"]
+        )
         report: Report = {"role": "review", "brief": REVIEW_BRIEF, "report": review_text(outcome)}
         return {"reports": [report], "review": outcome, "cost_usd": cost}
 
@@ -1016,11 +1104,20 @@ def build(
             "files": [c["path"] for c in batch],
             "diff": unified_diff(batch),
         }
+        if state["review"]["why_asked"]:  # the project allows writing without asking
+            question["why"] = state["review"]["why_asked"]
         return {"approval": ask_decision(question)}
 
     def apply(state: TeamState) -> dict:
         batch = state["pending"]
-        approval = state["approval"]
+        # Without asking: the saved approval, if any, was for an earlier batch.
+        unasked = state["review"]["unasked"]
+        approval = {"decision": "approve", "note": ""} if unasked else state["approval"]
+        cleared = (
+            "The batch was to be applied without asking the user"
+            if unasked
+            else "The user approved the batch"
+        )
         written = False
         if approval["decision"] == "approve":
             # The private list as it is now: it may have grown while the batch waited.
@@ -1034,32 +1131,44 @@ def build(
             written = not conflicts
             if conflicts:
                 text = (
-                    "The user approved the batch, but nothing was written to the project, "
+                    f"{cleared}, but nothing was written to the project, "
                     f"because these files changed on disk after staging: {', '.join(conflicts)}. "
                     "A batch is applied whole or not at all. The batch is kept: an engineer "
                     "sent now starts from it, staged again except for those files."
                 )
+            elif unasked:
+                text = (
+                    'Applied without asking the user (the project sets changes = "auto" and '
+                    f"the review found no problems): {', '.join(applied)}."
+                )
             else:
                 text = f"The user approved the batch. Applied: {', '.join(applied) or 'none'}."
-            log.info("applied=%d conflicts=%d", len(applied), len(conflicts))
+            log.info("applied=%d conflicts=%d unasked=%s", len(applied), len(conflicts), unasked)
         else:
             text = "The user rejected the batch; nothing was written to the project."
             log.info("rejected batch of %d files", len(batch))
         if approval.get("note"):
             text += f" Their note: {approval['note']}"
         report: Report = {
-            "role": "user",
-            "brief": "Approve the engineer's changes?",
+            "role": "apply" if unasked else "user",
+            "brief": (
+                "Apply the reviewed batch without asking the user"
+                if unasked
+                else "Approve the engineer's changes?"
+            ),
             "report": text,
         }
         update: dict = {"reports": [report], "pending": []}
         if written:
-            update["applied"] = {"batch": batch, "folders": folders}
+            update["applied"] = {"batch": batch, "folders": folders, "unasked": unasked}
+            if unasked:
+                update["unasked"] = [*state.get("unasked", []), [c["path"] for c in batch]]
         else:
             update["unapplied"] = {
                 "batch": batch,
                 "note": approval.get("note", ""),
                 "approved": approval["decision"] == "approve",
+                "unasked": unasked,
             }
         return {**update, "verdict": APPLIED if written else NOT_APPLIED}
 
@@ -1106,7 +1215,7 @@ def build(
         return {"reports": [report], "prepared": {}}
 
     def verify(state: TeamState, config: RunnableConfig) -> dict:
-        """Run the project's verify commands after an approved batch.
+        """Run the project's verify commands after a batch was written.
 
         In order, without asking (listing them in the project's config is the
         user's approval), stopping at the first that fails or can't run. One
@@ -1118,7 +1227,7 @@ def build(
         for name in project_config.verify if project_config else []:
             n = len(state.get("reports", [])) + len(reports) + 1
             text, result = run_check(state, config, name, n)
-            brief = f"Run automatically after the approved change: {name}"
+            brief = f"Run automatically after the change was applied: {name}"
             reports.append({"role": "verify", "brief": brief, "report": text})
             if result != PASSED:
                 failed = name if result == FAILED else ""
@@ -1139,11 +1248,18 @@ def build(
             return f"Not run: {exc}.", NO_RESULT
         return run_and_summarize(prepared, state["project"])
 
+    def no_longer_held(state: TeamState) -> dict:
+        """The update that takes the batch in ``applied`` off the list of what
+        the request wrote without asking: the project no longer holds it."""
+        if not state["applied"]["unasked"]:
+            return {}
+        return {"unasked": state.get("unasked", [])[:-1]}
+
     def undo(state: TeamState) -> dict:
-        """Put the approved batch back, after a verify command failed with it."""
+        """Put the written batch back, after a verify command failed with it."""
         check, applied = state["undo"]["check"], state["applied"]
         changes = [Change(**c) for c in applied["batch"]]
-        start = f"`{check}` failed with the approved batch in the project"
+        start = f"`{check}` failed with the batch in the project"
         try:
             # The private list as it is now, as in apply.
             private = commands.private_of(state["project"], projects_dir)
@@ -1174,7 +1290,7 @@ def build(
         log.info("undo after %s: restored=%d conflicts=%d", check, len(restored), len(conflicts))
         report: Report = {
             "role": "verify",
-            "brief": f"Undo the approved change, because {check} failed with it",
+            "brief": f"Undo the change, because {check} failed with it",
             "report": text,
         }
         if restored:
@@ -1200,19 +1316,27 @@ def build(
             "engineer sent now starts from it, staged again."
         )
         report = {"role": "verify", "brief": brief, "report": text}
-        kept = {"batch": state["applied"]["batch"], "note": "", "approved": True, "undone": check}
+        applied = state["applied"]
+        kept = {
+            "batch": applied["batch"],
+            "note": "",
+            "approved": True,
+            "unasked": applied["unasked"],
+            "undone": check,
+        }
         return {
             "reports": [report],
             "unapplied": kept,
             "applied": {},
             "undo": {},
+            **no_longer_held(state),
             "verdict": BATCH_BROKE_IT,
         }
 
     def reapply(state: TeamState) -> dict:
-        """Write the approved batch again: the command did not pass without it either."""
+        """Write the batch again: the command did not pass without it either."""
         check, again = state["undo"]["check"], state["undo"]["again"]
-        batch = state["applied"]["batch"]
+        batch, unasked = state["applied"]["batch"], state["applied"]["unasked"]
         if again == FAILED:
             start = (
                 f"`{check}` fails without the batch too, so it was failing before this "
@@ -1234,16 +1358,20 @@ def build(
                 "batch is kept: an engineer sent now starts from it, staged again except for "
                 "those files."
             )
-            update["unapplied"] = {"batch": batch, "note": "", "approved": True}
+            update["unapplied"] = {
+                "batch": batch,
+                "note": "",
+                "approved": True,
+                "unasked": unasked,
+            }
+            update.update(no_longer_held(state))
         else:
-            text = (
-                f"{start} The batch is written again, as the user approved it: "
-                f"{', '.join(written)}."
-            )
+            as_cleared = "" if unasked else ", as the user approved it"
+            text = f"{start} The batch is written again{as_cleared}: {', '.join(written)}."
         log.info("reapply after %s: written=%d conflicts=%d", check, len(written), len(conflicts))
         report: Report = {
             "role": "verify",
-            "brief": "Write the approved change again",
+            "brief": "Write the change again",
             "report": text,
         }
         return {**update, "reports": [report]}
@@ -1280,11 +1408,7 @@ def build(
         ["review", "orchestrator"],
     )
     graph.add_node("fix", fix)
-    graph.add_conditional_edges(
-        "review",
-        lambda state: "fix" if state["review"]["fix"] else "approve",
-        ["fix", "approve"],
-    )
+    graph.add_conditional_edges("review", after_review, ["fix", "approve", "apply"])
     graph.add_conditional_edges(
         "fix",
         lambda state: "review" if state.get("pending") else "orchestrator",
@@ -1386,6 +1510,13 @@ def run_and_summarize(prepared: commands.Prepared, project: str) -> tuple[str, s
     else:
         result = NO_RESULT if outcome.exit_code is None else FAILED
     return commands.summarize(prepared, outcome, changed), result
+
+
+def after_review(state: TeamState) -> str:
+    review = state["review"]
+    if review["fix"]:
+        return "fix"
+    return "apply" if review["unasked"] else "approve"  # settled by the review step
 
 
 def after_tester(state: TeamState) -> str:

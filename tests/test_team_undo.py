@@ -148,14 +148,14 @@ def test_a_batch_that_breaks_a_verify_command_is_undone(project, tmp_path):
     assert result.status == "completed"
     assert (project / "Jump.cs").read_bytes() == ORIGINAL  # byte for byte, CRLF included
     failed, undone, again = verify_reports(result)
-    assert failed["brief"] == "Run automatically after the approved change: check"
+    assert failed["brief"] == "Run automatically after the change was applied: check"
     assert "Result: FAILED, exit code 1" in failed["report"]
     assert "error CS0029" in failed["report"]
     assert undone == {
         "role": "verify",
-        "brief": "Undo the approved change, because check failed with it",
+        "brief": "Undo the change, because check failed with it",
         "report": (
-            "`check` failed with the approved batch in the project, so the batch was "
+            "`check` failed with the batch in the project, so the batch was "
             "undone: /Jump.cs is as it was before the batch. `check` now runs again, "
             "on the project without the batch."
         ),
@@ -194,6 +194,7 @@ def test_the_undone_batch_is_kept_for_the_engineer(project, tmp_path):
         "batch": [{"path": "/Jump.cs", "before": ORIGINAL.decode(), "after": CHANGED.decode()}],
         "note": "",
         "approved": True,
+        "unasked": False,
         "undone": "check",
     }
     assert result.state["applied"] == {}
@@ -294,7 +295,7 @@ def test_a_check_that_fails_without_the_batch_too_gets_the_batch_written_again(p
     assert "the batch was undone" in undone["report"]
     assert rewritten == {
         "role": "verify",
-        "brief": "Write the approved change again",
+        "brief": "Write the change again",
         "report": (
             "`check` fails without the batch too, so it was failing before this change; "
             "whether the batch adds errors of its own shows in the two reports above. "
@@ -409,7 +410,7 @@ def test_a_file_the_check_changed_is_not_overwritten_by_an_undo(project, tmp_pat
     assert (project / "Jump.cs").read_text() == "reformatted by the check\n"
     failed, not_undone = verify_reports(result)
     assert not_undone["report"] == (
-        "`check` failed with the approved batch in the project, but the batch was not "
+        "`check` failed with the batch in the project, but the batch was not "
         "undone: these files no longer hold what the batch wrote, and putting them back "
         "would lose what changed them: /Jump.cs. Nothing was put back; the project holds "
         "the batch and those changes."
@@ -590,7 +591,7 @@ def test_a_batch_whose_file_became_private_is_not_undone(project, tmp_path, monk
 
     assert (project / "Jump.cs").read_bytes() == CHANGED
     assert verify_reports(result)[-1]["report"] == (
-        "`check` failed with the approved batch in the project, but the batch was not "
+        "`check` failed with the batch in the project, but the batch was not "
         "undone: '/Jump.cs' is private in this project; agents may not open it. Nothing "
         "was put back; the project holds the batch."
     )

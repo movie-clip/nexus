@@ -31,7 +31,7 @@ By default a **team** answers (`pipelines/team.py`):
 ```
 request -> orchestrator -+- scout ---------------------------------------------+
               ^          +- reviewer ------------------------------------------+
-              |          +- engineer -> review (-> fix -> review) -> (pause: you approve) -> verify +-> report back
+              |          +- engineer -> review (-> fix -> review) -> (pause: you approve, or none) -> verify +-> report back
               |          +- tester -> (pause unless "auto") -> run ------------+
               +----------+- finish -> answer
 ```
@@ -59,7 +59,7 @@ request -> orchestrator -+- scout ---------------------------------------------+
   ok, or fix with its findings. On fix, the engineer gets **one fix round**:
   it starts from its batch, staged again, with the findings, is told to check
   each finding before acting on it, and the fixed batch is reviewed again.
-  Whatever that second review says, you are asked next; a batch never gets a
+  Whatever that second review says, the batch goes on from there; it never gets a
   second fix round, and gets none once the request's budget is spent. The
   review and the fix round are fixed steps, not the orchestrator's choice;
   they cost model calls, which count toward the budget, but no round. A batch
@@ -85,13 +85,31 @@ request -> orchestrator -+- scout ---------------------------------------------+
   told to make its change to that file again as it is now.
   A batch that wasn't applied ends with its request: a later follow-up starts
   without it.
+
+  **Without the pause.** A project's file may say `changes = "auto"` (see
+  "Project commands"). A batch is then written at once, with no pause, when
+  all of this holds:
+  - its review found no problems, on the first pass or after the fix round;
+  - it deletes no file;
+  - the project was a git repository with nothing uncommitted when the run
+    started, so `git status` and `git diff` show exactly what the run changed
+    and git can take it back. A follow-up counts from the run's first request,
+    so the run's own changes don't stop it; a new run on a project that still
+    holds uncommitted changes asks again.
+
+  Otherwise the run pauses as above and says which of these stopped it. The
+  choice is made once, right after the review, and saved with the run. A run
+  ends by naming the files it wrote this way, with the git command that shows
+  them: nobody looked at those changes before they were written, so read that
+  diff. `verify` and its undo work the same either way, and a command set to
+  `approval = "ask"` still asks.
   Line endings are kept line by line, and the diff warns if a change would
   alter endings it can't show. Only UTF-8 text can be changed: for a file in
   another encoding, or a binary file, the engineer gets an error it can report.
   The engineer cannot write inside a `.git` folder, touch
   secrets files, name a file outside the project, run commands, or commit. It
   writes tests only when the request asks for them.
-- **Verify**: after an approved batch is written, the project's `verify` commands (for
+- **Verify**: after a batch is written, the project's `verify` commands (for
   impact: `compile`) run at once, without asking, in order, stopping at the
   first failure. The orchestrator reads their reports and can send the
   engineer to fix a failure. They don't use up rounds.
@@ -103,9 +121,9 @@ request -> orchestrator -+- scout ---------------------------------------------+
   restored. Then the failed command runs **once more, without the batch**:
   - it passes: the batch broke it. The batch stays undone and is kept; the
     orchestrator can send the engineer, which starts from it with the errors,
-    and that new batch needs your approval like any other.
+    and that new batch is reviewed like any other.
   - it does not pass either: nothing shows the batch broke it, so the batch is
-    **written again**, as you approved it, and the reports say the command
+    **written again**, and the reports say the command
     fails with and without it.
 
   The undo is all or nothing: if any file of the batch no longer holds what
@@ -271,7 +289,8 @@ the full format, including `steps` for several commands in a row, is in
 
 ```toml
 path = "C:/projects/myapp"
-verify = ["build"]  # run after every approved batch, without asking
+verify = ["build"]  # run after every batch written to the project, without asking
+changes = "ask"     # the default: every batch waits for your OK; "auto": see below
 private = ["docs/statements"]  # files no agent may open; see "Private files" above
 
 [commands.build]
@@ -305,7 +324,10 @@ filter = { pattern = "[A-Za-z_][A-Za-z0-9_.]*", description = "..." }
   `py -3.12` (as `projects/portfolio.toml` does) or a full path.
 - `approval = "ask"` pauses the run and prints the exact command, folder and
   time limit; answer with `nexus.resume --decision approve|reject`.
-- `verify` lists commands to run after every approved batch. Listing one is
+- `changes = "auto"` lets a batch whose review found no problems be written
+  without asking you; the rules, and what you are shown, are under "Without
+  the pause" above. Leave it out, or say `"ask"`, and every batch waits.
+- `verify` lists commands to run after every batch written to the project. Listing one is
   your approval, so it runs without asking even if set to `"ask"`. Each must
   be runnable without values from a model: all its required params have
   defaults. A `verify` command that fails makes nexus undo the batch and run
