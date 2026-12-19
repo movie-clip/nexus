@@ -44,6 +44,7 @@ by a demo; a live run backs it where a test can't reach the real API.
 | A batch file (`npm`, `npx`) runs only with arguments Windows can't re-parse as a shell line: letters, digits and `_ @ . , : / \ = + -`; any other argument, from the config or a model, is refused | batch-file tests (a real `.cmd` run; 11 refused characters); live `npm --version`, 2026-11-20 | D, 2026-11-20 |
 | An "ask" command pauses with the exact command line and runs only on approve; "auto" runs at once; a rejection runs nothing and doesn't use a round | approval flow tests over a fresh SQLite connection | D |
 | A command can't outlive its time limit (the whole process tree is killed), never sees nexus's secrets, and reports the files it changed | timeout test with a grandchild process; env test; git check test | D |
+| A command runs outside nexus's own virtual environment: its programs are looked up, and it runs, with that environment's folders off `PATH` and without `VIRTUAL_ENV`, so `python` in a command is the project's interpreter and not nexus's. Another environment, one the user activated, is left as it is | own-environment tests (`tests/test_commands.py`); checked through `uv run` on 2026-12-19: `python` and `py` both gave the system Python 3.12 | 2026-12-19 |
 | Ctrl+C stops a run while a command is running: it gets through within a fraction of a second, and the command's whole process tree is killed, not left running | interrupt test with a grandchild process | 2026-12-18 |
 | The tester's report has the result, unique compiler errors, failed tests from NUnit XML, changed files and the output tail; the full log is kept | summary tests; live compile of impact | D |
 | Unless both Langfuse keys and `LANGFUSE_BASE_URL` are set nothing is traced (so traces never fall back to Langfuse's cloud); with them, a run and every step inside it (orchestrator, specialists, model and tool calls) is one trace, and a run and its resumes share a session | tracing tests with an in-memory exporter; first live trace, 2026-10-07 | E |
@@ -70,17 +71,8 @@ by a demo; a live run backs it where a test can't reach the real API.
 
 ## Open defects
 
-List a defect here when one is found, and remove it when its fix and test
-land.
-
-- **A project command gets nexus's own Python** (found 2026-12-18, setting up
-  `projects/portfolio.toml`). nexus runs inside its virtual environment, and a
-  command inherits that: `python` resolves to nexus's interpreter, which has
-  none of the project's packages, and `VIRTUAL_ENV` still names nexus's
-  environment. It doesn't affect impact (`dotnet`, `powershell`). Until it is
-  fixed, a Python project's command names its interpreter (`py -3.12`, as
-  `projects/portfolio.toml` does, or a full path). Whether commands should run
-  without nexus's environment is the user's decision, pending.
+None known. List a defect here when one is found, and remove it when its fix
+and test land.
 
 ## Slice F: the first real task (done)
 

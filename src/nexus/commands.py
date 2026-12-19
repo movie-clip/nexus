@@ -36,9 +36,11 @@ values from a model (every required param has a default).
 
 Commands run with nexus's own secrets (the names in nexus's ``.env`` and any
 ``ANTHROPIC_*`` variable) removed from their environment, with no input, and
-with the whole process tree killed when the time limit is reached. The full
-output goes to a log file under ``runs/logs/``; the tester's report carries a
-short summary.
+with the whole process tree killed when the time limit is reached. They also
+run outside nexus's own virtual environment (see ``child_env``), so a program
+named in a command, ``python`` included, is the project's and not nexus's.
+The full output goes to a log file under ``runs/logs/``; the tester's report
+carries a short summary.
 """
 
 import contextlib
@@ -283,11 +285,11 @@ def _fill(arg: str, values: dict[str, str]) -> str:
 
 
 def _program(program: str, cwd: Path) -> str:
-    """The full path of the program."""
+    """The full path of the program, looked up on the PATH the command will get."""
     if "/" in program or "\\" in program:
         found = str((cwd / program).resolve()) if (cwd / program).is_file() else None
     else:
-        found = shutil.which(program)
+        found = shutil.which(program, path=child_env().get("PATH"))
     if found is None:
         raise CommandError(f"program {program!r} not found")
     return found
@@ -387,13 +389,40 @@ def _kill_tree(proc: subprocess.Popen) -> None:
 
 
 def child_env() -> dict[str, str]:
-    """This process's environment without nexus's own secrets."""
+    """This process's environment as a command gets it: without nexus's own
+    secrets and without nexus's own virtual environment.
+
+    nexus runs in a virtual environment (``uv run``, or an activated one), which
+    puts that environment's programs first on PATH and names it in VIRTUAL_ENV.
+    A command that inherited both would get nexus's ``python``, which has none
+    of the project's packages. So the command gets what ``deactivate`` would
+    leave: PATH without the folders of nexus's environment, and no VIRTUAL_ENV
+    or VIRTUAL_ENV_PROMPT. Another environment, one the user activated for the
+    project, is left as it is.
+    """
     secret = {name.upper() for name in dotenv_values(NEXUS_ROOT / ".env")}
-    return {
+    env = {
         k: v
         for k, v in os.environ.items()
         if k.upper() not in secret and not k.upper().startswith("ANTHROPIC_")
     }
+    if sys.prefix == sys.base_prefix:  # nexus isn't running in a virtual environment
+        return env
+    if "PATH" in env:
+        kept = [e for e in env["PATH"].split(os.pathsep) if not _inside(e, sys.prefix)]
+        env["PATH"] = os.pathsep.join(kept)
+    if _inside(env.get("VIRTUAL_ENV", ""), sys.prefix):
+        del env["VIRTUAL_ENV"]
+        env.pop("VIRTUAL_ENV_PROMPT", None)
+    return env
+
+
+def _inside(path: str, folder: str) -> bool:
+    """Whether ``path`` is ``folder`` or under it, however either is spelled."""
+    if not path:  # an empty PATH entry is not a folder of ours
+        return False
+    path, folder = (os.path.normcase(os.path.realpath(p)) for p in (path, folder))
+    return path == folder or path.startswith(folder.rstrip(os.sep) + os.sep)
 
 
 # --- did the command change the project? --------------------------------------

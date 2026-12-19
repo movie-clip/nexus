@@ -1,5 +1,6 @@
 """The tester's command layer: config, checking values, running, summarizing."""
 
+import os
 import re
 import shutil
 import subprocess
@@ -34,6 +35,9 @@ FAKE_TOOL = textwrap.dedent(
             f.write("changed\\n")
     elif mode == "env":
         print("KEY=" + os.environ.get("ANTHROPIC_API_KEY", "<unset>"))
+        print("VENV=" + os.environ.get("VIRTUAL_ENV", "<unset>"))
+        print("PROMPT=" + os.environ.get("VIRTUAL_ENV_PROMPT", "<unset>"))
+        print("PATH=" + ascii(os.environ.get("PATH", "")))
     elif mode == "hang":
         # A grandchild that would write a marker after 2 s, unless it is killed.
         subprocess.Popen([sys.executable, "-c",
@@ -162,7 +166,7 @@ def test_the_portfolio_config_is_valid():
     assert set(config.commands) == {"typecheck", "frontend-tests", "backend-tests"}
     assert config.verify == []  # nothing runs without asking until the user says so
     assert {spec.approval for spec in config.commands.values()} == {"ask"}
-    # nexus's own interpreter has none of the project's packages.
+    # The Python the project's packages are installed in, whatever PATH has first.
     assert config.commands["backend-tests"].all_steps[0][:2] == ["py", "-3.12"]
     tests = config.commands["backend-tests"].params["tests"].pattern
     file = config.commands["frontend-tests"].params["file"].pattern
@@ -412,6 +416,110 @@ def test_commands_never_see_nexus_secrets(config, project, tmp_path, monkeypatch
     cmd = prep(config, project, tmp_path, mode="env")
     commands.run_prepared(cmd)
     assert "KEY=<unset>" in Path(cmd.log_file).read_text()
+
+
+# --- nexus's own virtual environment stays out of a command ----------------------
+
+BIN = "Scripts" if sys.platform == "win32" else "bin"
+
+
+@pytest.fixture
+def own_venv(tmp_path, monkeypatch):
+    """Make this process look as nexus does when started with `uv run` or from
+    an activated environment: running in a virtual environment whose programs
+    folder is first on PATH and which VIRTUAL_ENV names."""
+    venv = tmp_path / "nexus" / ".venv"
+    (venv / BIN).mkdir(parents=True)
+    monkeypatch.setattr(sys, "prefix", str(venv))
+    monkeypatch.setattr(sys, "base_prefix", str(tmp_path / "python"))
+    monkeypatch.setenv("VIRTUAL_ENV", str(venv))
+    monkeypatch.setenv("VIRTUAL_ENV_PROMPT", "(nexus) ")
+    monkeypatch.setenv("PATH", os.pathsep.join([str(venv / BIN), os.environ["PATH"]]))
+    return venv
+
+
+def put_program(folder: Path, name: str) -> Path:
+    """A program that does nothing, found by its bare name when `folder` is on PATH."""
+    folder.mkdir(parents=True, exist_ok=True)
+    if sys.platform == "win32":
+        file = folder / f"{name}.cmd"
+        file.write_text("@echo off\n")
+    else:
+        file = folder / name
+        file.write_text("#!/bin/sh\n")
+        file.chmod(0o755)
+    return file
+
+
+def named(tmp_path, project, program: str):
+    body = f'[commands.x]\ndescription = "d"\nrun = ["{program}"]'
+    write_config(tmp_path / "projects", project, body)
+    return commands.find_config(project, tmp_path / "projects")
+
+
+def test_a_command_runs_outside_nexus_own_environment(config, project, tmp_path, own_venv):
+    outside = os.environ["PATH"].split(os.pathsep, 1)[1]  # PATH before nexus's folder led it
+    cmd = prep(config, project, tmp_path, mode="env")
+    commands.run_prepared(cmd)
+    log = Path(cmd.log_file).read_text()
+    assert "VENV=<unset>" in log
+    assert "PROMPT=<unset>" in log
+    assert f"PATH={ascii(outside)}" in log
+
+
+def test_a_program_is_looked_up_outside_nexus_own_environment(
+    tmp_path, project, own_venv, monkeypatch
+):
+    # The defect of 2026-12-18: `python` in a command was nexus's own interpreter,
+    # because its environment's folder came first on PATH.
+    put_program(own_venv / BIN, "nexus-test-tool")
+    theirs = put_program(tmp_path / "tools", "nexus-test-tool")
+    path = [str(own_venv / BIN), str(tmp_path / "tools"), os.environ["PATH"]]
+    monkeypatch.setenv("PATH", os.pathsep.join(path))
+    config = named(tmp_path, project, "nexus-test-tool")
+    cmd = commands.prepare(config, project, "x", {}, tmp_path / "1-x")
+    assert os.path.normcase(cmd.steps[0][0]) == os.path.normcase(str(theirs))
+    assert commands.run_prepared(cmd).exit_code == 0
+
+
+def test_a_program_only_nexus_own_environment_has_is_not_found(tmp_path, project, own_venv):
+    put_program(own_venv / BIN, "nexus-only-tool")
+    config = named(tmp_path, project, "nexus-only-tool")
+    with pytest.raises(CommandError, match="program 'nexus-only-tool' not found"):
+        commands.prepare(config, project, "x", {}, tmp_path / "1-x")
+
+
+def test_nexus_own_folder_leaves_the_path_however_it_is_spelled(own_venv, monkeypatch):
+    spelled, named_as = str(own_venv / BIN) + os.sep, str(own_venv) + os.sep
+    if sys.platform == "win32":  # Windows paths ignore case
+        spelled, named_as = spelled.upper(), named_as.swapcase()
+    inside = str(own_venv / "Lib" / "tools")
+    monkeypatch.setenv("PATH", os.pathsep.join([spelled, "keep-a", "", inside, "keep-b"]))
+    monkeypatch.setenv("VIRTUAL_ENV", named_as)
+    env = commands.child_env()
+    assert env["PATH"] == os.pathsep.join(["keep-a", "", "keep-b"])
+    assert "VIRTUAL_ENV" not in env
+    assert "VIRTUAL_ENV_PROMPT" not in env
+
+
+def test_another_virtual_environment_is_left_alone(tmp_path, own_venv, monkeypatch):
+    # One the user activated for the project is theirs, and a folder whose name
+    # only starts like nexus's is not nexus's.
+    other = tmp_path / "nexus" / ".venv-project"
+    path = os.pathsep.join([str(other / BIN), "keep"])
+    monkeypatch.setenv("PATH", path)
+    monkeypatch.setenv("VIRTUAL_ENV", str(other))
+    env = commands.child_env()
+    assert env["PATH"] == path
+    assert env["VIRTUAL_ENV"] == str(other)
+    assert env["VIRTUAL_ENV_PROMPT"] == "(nexus) "
+
+
+def test_without_an_environment_of_its_own_nexus_changes_nothing(own_venv, monkeypatch):
+    monkeypatch.setattr(sys, "base_prefix", sys.prefix)  # not in a virtual environment
+    env = commands.child_env()
+    assert env["PATH"] == os.environ["PATH"]
+    assert env["VIRTUAL_ENV"] == str(own_venv)
 
 
 # --- git check ------------------------------------------------------------------

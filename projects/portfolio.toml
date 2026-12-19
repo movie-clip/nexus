@@ -6,10 +6,9 @@
 # regenerates golden files, sets a git option and writes a marker for the
 # project's Claude Code hooks, which a check run by nexus should not do.
 #
-# Python commands start with "py -3.12", not "python": nexus runs inside its
-# own virtual environment, so "python" would be nexus's interpreter, which has
-# none of this project's packages. The project's packages are installed in the
-# system Python 3.12.
+# Python commands start with "py -3.12", not "python": the project's packages
+# are installed in the system Python 3.12, and this names it whichever Python
+# comes first on PATH.
 
 path = "C:/projects/investments/portfolio"
 
