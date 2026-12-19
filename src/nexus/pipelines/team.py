@@ -16,6 +16,8 @@
 
     [-> fix -> review]: once, when the review's verdict is "fix"; a fix that leaves
     no changes reports back instead.
+    verify: when one of its commands fails, undo -> recheck -> (reapply) come before
+    the report back; see below.
 
 Each round the orchestrator (one structured Claude call, no file access) reads
 the request and every report so far and picks the next step: send a
@@ -59,7 +61,16 @@ next engineer dispatch of the same request, which starts from it instead of
 from nothing; a follow-up request starts without it.
 After an approval, ``verify`` runs the project's ``verify`` commands (a
 compile, say) in order without asking, stopping at the first failure; they
-report as "verify" and don't use up rounds. Specialists see only
+report as "verify" and don't use up rounds. When one ran and failed, the
+project is not left holding a change that fails its own check: ``undo`` puts
+every file of the batch back (all of them or none: a file that no longer holds
+what was written is never overwritten), and ``recheck`` runs that command once
+more on the restored project. If it passes there, the batch broke it: the
+batch stays undone and goes to ``unapplied``, for the engineer. If it does not
+pass there either, nothing shows the batch broke it, so ``reapply`` writes the
+batch again, as the user approved it. A command that could not run or timed
+out undoes nothing. Each of these is its own step, so a run that stops between
+them resumes at the right one. Specialists see only
 their brief; the orchestrator sees every brief and report. Each specialist
 also gets the skills on its ``Role`` (``nexus.agents.skill_shelf``).
 
@@ -99,8 +110,9 @@ from nexus.agents import (
     staged_engineer,
 )
 from nexus.models import DEFAULT_MODEL, cost_usd, make_model
+from nexus.project_fs import PathRefused
 from nexus.revision import Revision, begin
-from nexus.staging import Change, apply_changes
+from nexus.staging import Change, apply_changes, new_folders, undo_changes
 from nexus.state import BaseState
 
 log = logging.getLogger("nexus.team")
@@ -183,7 +195,18 @@ commands again. If no "verify" report came, check the change with the \
 tester's fastest build command when one exists. If a check fails because of \
 the change, send the engineer a brief with the exact errors; if it fails for \
 another reason (environment, time limit, unrelated failures), don't loop: \
-report it in the answer. If the last "review" report still found problems \
+report it in the answer.
+- When a "verify" command fails, the batch is undone and the command runs \
+once more without it; the "verify" reports say how that went. If it passed \
+without the batch, the batch broke it and stays undone, so the project holds \
+none of the change: send the engineer a brief with the exact errors (it starts \
+from that batch, staged again, and its new batch needs the user's approval), \
+or finish and say the change was not made and why. If it did not pass without \
+the batch either, the command was failing before the change, and the batch \
+was written again. Compare its two reports: if the change added errors of its \
+own, send the engineer a brief with those; otherwise don't loop, and report \
+the failing command in the answer. This holds within one request.
+- If the last "review" report still found problems \
 and the user approved the batch anyway, or the batch was not reviewed, say so \
 in the answer.
 - Tests are written and run only when the request asks for them: then the \
@@ -367,6 +390,12 @@ REVIEW_BRIEF = "Review the engineer's staged batch before the user is asked abou
 
 # What apply reports to the route after it: only a written batch is verified.
 APPLIED, NOT_APPLIED = "applied", "not_applied"
+# How a command run ended, for verify: only one that ran and failed can show
+# that a batch broke something. NO_RESULT: it could not start, or timed out.
+PASSED, FAILED, NO_RESULT = "passed", "failed", "no_result"
+# What undo and recheck report to the routes after them.
+UNDONE, NOT_UNDONE = "undone", "not_undone"
+BATCH_BROKE_IT, NOT_SHOWN = "batch_broke_it", "not_shown"
 
 SPECIALISTS = [*READ_ONLY_SPECIALISTS, "engineer"]  # the roles that run a model
 Step = Literal["scout", "reviewer", "engineer", "tester", "finish"]
@@ -465,7 +494,18 @@ class TeamState(BaseState, total=False):
     # approved when a file had changed on disk. With their note:
     # {"batch": [...], "note": str, "approved": bool}. Staged again for the next
     # engineer dispatch, then cleared; also cleared when a follow-up request starts.
+    # A batch that was written and then undone, because a verify command failed
+    # with it and passed without it, is kept here too, with "undone": that
+    # command's name.
     unapplied: dict
+    # The batch apply wrote, while its verify commands run: {"batch": [...],
+    # "folders": [...]}, the folders being those the batch created. What undo
+    # puts back.
+    applied: dict
+    # A verify command that ran and failed with the batch in the project:
+    # {"check": its name}, and once it ran again without the batch and did not
+    # pass, "again": FAILED or NO_RESULT.
+    undo: dict
     approval: dict  # {"decision": "approve" | "reject", "note": str}
     command: dict  # the orchestrator's pick for the tester: {"name": str, "args": {...}}
     prepared: dict  # that command checked and filled in (commands.Prepared), awaiting its run
@@ -604,7 +644,22 @@ def earlier_batch_note(unapplied: dict, staged: list[str], skipped: list[str]) -
     note = unapplied["note"]
     changed = ", ".join(skipped)
     not_staged = f"Not staged again, because the project's file changed since: {changed}."
-    if unapplied["approved"]:
+    check = unapplied.get("undone")
+    if check:
+        lines = [
+            "You staged a batch for this work earlier. The user approved it and it was written, "
+            f"but the project's check `{check}` then failed with it and passed without it. So "
+            "the batch was undone: the project is as it was before your batch."
+        ]
+        if staged:
+            lines.append(
+                f"It is staged again: {', '.join(staged)}. `read_file` shows your earlier "
+                f"versions. Fix what made `{check}` fail (the brief above says what) and keep "
+                "the rest of the batch."
+            )
+        if skipped:
+            lines.append(f"{not_staged} Read each as it is now and make your change to it again.")
+    elif unapplied["approved"]:
         lines = [
             "You staged a batch for this work earlier. The user approved it, but none of it "
             "was written, because a file in it had changed on disk by then."
@@ -968,6 +1023,10 @@ def build(
             # The private list as it is now: it may have grown while the batch waited.
             private = commands.private_of(state["project"], projects_dir)
             changes = [Change(**c) for c in batch]
+            # Before writing: the folders this will create, so an undo can remove them.
+            # (A resume of this step after a crash that had already written
+            # finds them made, and an undo then leaves them, empty.)
+            folders = new_folders(state["project"], changes)
             applied, conflicts = apply_changes(state["project"], changes, private)
             written = not conflicts
             if conflicts:
@@ -991,7 +1050,9 @@ def build(
             "report": text,
         }
         update: dict = {"reports": [report], "pending": []}
-        if not written:
+        if written:
+            update["applied"] = {"batch": batch, "folders": folders}
+        else:
             update["unapplied"] = {
                 "batch": batch,
                 "note": approval.get("note", ""),
@@ -1045,26 +1106,144 @@ def build(
         """Run the project's verify commands after an approved batch.
 
         In order, without asking (listing them in the project's config is the
-        user's approval), stopping at the first that fails or can't run.
+        user's approval), stopping at the first that fails or can't run. One
+        that ran and failed sends the run on to ``undo``.
         """
         project_config = commands.find_config(state["project"], projects_dir)
-        thread_id = config.get("configurable", {}).get("thread_id", "no-thread")
-        n = len(state.get("reports", []))
+        failed = ""
         reports: list[Report] = []
         for name in project_config.verify if project_config else []:
-            n += 1
-            try:
-                stem = commands.log_stem(thread_id, n, name)
-                prepared = commands.prepare(project_config, state["project"], name, {}, stem)
-            except commands.CommandError as exc:
-                text, ok = f"Not run: {exc}.", False
-            else:
-                text, ok = run_and_summarize(prepared, state["project"])
+            n = len(state.get("reports", [])) + len(reports) + 1
+            text, result = run_check(state, config, name, n)
             brief = f"Run automatically after the approved change: {name}"
             reports.append({"role": "verify", "brief": brief, "report": text})
-            if not ok:
+            if result != PASSED:
+                failed = name if result == FAILED else ""
                 break
-        return {"reports": reports}
+        if failed:
+            return {"reports": reports, "undo": {"check": failed}}
+        return {"reports": reports, "undo": {}, "applied": {}}
+
+    def run_check(state: TeamState, config: RunnableConfig, name: str, n: int) -> tuple[str, str]:
+        """Run one verify command, as report number ``n`` of the run; return
+        its report and how it ended (PASSED, FAILED or NO_RESULT)."""
+        project_config = commands.find_config(state["project"], projects_dir)
+        thread_id = config.get("configurable", {}).get("thread_id", "no-thread")
+        try:
+            stem = commands.log_stem(thread_id, n, name)
+            prepared = commands.prepare(project_config, state["project"], name, {}, stem)
+        except commands.CommandError as exc:
+            return f"Not run: {exc}.", NO_RESULT
+        return run_and_summarize(prepared, state["project"])
+
+    def undo(state: TeamState) -> dict:
+        """Put the approved batch back, after a verify command failed with it."""
+        check, applied = state["undo"]["check"], state["applied"]
+        changes = [Change(**c) for c in applied["batch"]]
+        start = f"`{check}` failed with the approved batch in the project"
+        try:
+            # The private list as it is now, as in apply.
+            private = commands.private_of(state["project"], projects_dir)
+            restored, conflicts = undo_changes(
+                state["project"], changes, applied["folders"], private
+            )
+        except PathRefused as exc:
+            restored, conflicts = [], []
+            text = (
+                f"{start}, but the batch was not undone: {exc}. Nothing was put back; "
+                "the project holds the batch."
+            )
+        else:
+            if conflicts:
+                text = (
+                    f"{start}, but the batch was not undone: these files no longer hold what "
+                    "the batch wrote, and putting them back would lose what changed them: "
+                    f"{', '.join(conflicts)}. Nothing was put back; the project holds the "
+                    "batch and those changes."
+                )
+            else:
+                are = "is" if len(restored) == 1 else "are"
+                text = (
+                    f"{start}, so the batch was undone: {', '.join(restored)} {are} as "
+                    f"{'it was' if len(restored) == 1 else 'they were'} before the batch. "
+                    f"`{check}` now runs again, on the project without the batch."
+                )
+        log.info("undo after %s: restored=%d conflicts=%d", check, len(restored), len(conflicts))
+        report: Report = {
+            "role": "verify",
+            "brief": f"Undo the approved change, because {check} failed with it",
+            "report": text,
+        }
+        if restored:
+            return {"reports": [report], "verdict": UNDONE}
+        return {"reports": [report], "applied": {}, "undo": {}, "verdict": NOT_UNDONE}
+
+    def recheck(state: TeamState, config: RunnableConfig) -> dict:
+        """Run the failed verify command once more, on the project without the batch."""
+        check = state["undo"]["check"]
+        text, result = run_check(state, config, check, len(state.get("reports", [])) + 1)
+        brief = f"Run again without the change: {check}"
+        if result != PASSED:
+            # Only a pass without the batch shows that the batch broke it.
+            report: Report = {"role": "verify", "brief": brief, "report": text}
+            return {
+                "reports": [report],
+                "undo": {"check": check, "again": result},
+                "verdict": NOT_SHOWN,
+            }
+        text += (
+            f"\n\n`{check}` passes without the batch, so the batch is what broke it. The "
+            "batch stays undone: the project is as it was before it. The batch is kept: an "
+            "engineer sent now starts from it, staged again."
+        )
+        report = {"role": "verify", "brief": brief, "report": text}
+        kept = {"batch": state["applied"]["batch"], "note": "", "approved": True, "undone": check}
+        return {
+            "reports": [report],
+            "unapplied": kept,
+            "applied": {},
+            "undo": {},
+            "verdict": BATCH_BROKE_IT,
+        }
+
+    def reapply(state: TeamState) -> dict:
+        """Write the approved batch again: the command did not pass without it either."""
+        check, again = state["undo"]["check"], state["undo"]["again"]
+        batch = state["applied"]["batch"]
+        if again == FAILED:
+            start = (
+                f"`{check}` fails without the batch too, so it was failing before this "
+                "change; whether the batch adds errors of its own shows in the two reports "
+                "above."
+            )
+        else:
+            start = (
+                f"`{check}` gave no result without the batch (see the report before this "
+                "one), so nothing shows that the batch broke it."
+            )
+        private = commands.private_of(state["project"], projects_dir)
+        written, conflicts = apply_changes(state["project"], [Change(**c) for c in batch], private)
+        update: dict = {"applied": {}, "undo": {}}
+        if conflicts:
+            text = (
+                f"{start} But the batch could not be written again, because these files "
+                f"changed in the meantime: {', '.join(conflicts)}. Nothing was written. The "
+                "batch is kept: an engineer sent now starts from it, staged again except for "
+                "those files."
+            )
+            update["unapplied"] = {"batch": batch, "note": "", "approved": True}
+        else:
+            text = (
+                f"{start} The batch is written again, as the user approved it: "
+                f"{', '.join(written)}."
+            )
+        log.info("reapply after %s: written=%d conflicts=%d", check, len(written), len(conflicts))
+        report: Report = {
+            "role": "verify",
+            "brief": "Write the approved change again",
+            "report": text,
+        }
+        return {**update, "reports": [report]}
 
     graph = StateGraph(TeamState, input_schema=TeamInput)
     # No graph-level retries on model-driven nodes, so a failure never silently
@@ -1116,7 +1295,28 @@ def build(
     )
     # Not retried, like run_command; a resume after a crash runs it again.
     graph.add_node("verify", verify)
-    graph.add_edge("verify", "orchestrator")
+    graph.add_conditional_edges(
+        "verify",
+        lambda state: "undo" if state.get("undo") else "orchestrator",
+        ["undo", "orchestrator"],
+    )
+    # Each its own step: what one did is saved before the next starts, and
+    # each can be run again after a crash (putting back, or writing, a file
+    # that is already as wanted changes nothing).
+    graph.add_node("undo", undo)
+    graph.add_node("recheck", recheck)
+    graph.add_node("reapply", reapply)
+    graph.add_conditional_edges(
+        "undo",
+        lambda state: "recheck" if state["verdict"] == UNDONE else "orchestrator",
+        ["recheck", "orchestrator"],
+    )
+    graph.add_conditional_edges(
+        "recheck",
+        lambda state: "orchestrator" if state["verdict"] == BATCH_BROKE_IT else "reapply",
+        ["orchestrator", "reapply"],
+    )
+    graph.add_edge("reapply", "orchestrator")
     graph.add_node("tester", tester)
     graph.add_node("approve_command", approve_command)
     # Never retried: a command's failure is its result, not an error to repeat.
@@ -1166,17 +1366,23 @@ def ask_decision(question: dict) -> dict:
         }
 
 
-def run_and_summarize(prepared: commands.Prepared, project: str) -> tuple[str, bool]:
-    """Run a checked command; return its report and whether it passed."""
+def run_and_summarize(prepared: commands.Prepared, project: str) -> tuple[str, str]:
+    """Run a checked command; return its report and how it ended: PASSED,
+    FAILED (it ran to an end and did not pass), or NO_RESULT (it could not
+    start, or ran out of time)."""
     log.info("running %s (time limit %d s)", prepared.name, prepared.timeout)
     before = commands.git_snapshot(project)
     try:
         outcome = commands.run_prepared(prepared)
     except OSError as exc:
-        return f"Command {prepared.name} could not start: {exc}", False
+        return f"Command {prepared.name} could not start: {exc}", NO_RESULT
     changed = commands.changed_between(before, commands.git_snapshot(project))
     log.info("%s exit=%s in %.0f s", prepared.name, outcome.exit_code, outcome.seconds)
-    return commands.summarize(prepared, outcome, changed), commands.passed(prepared, outcome)
+    if commands.passed(prepared, outcome):
+        result = PASSED
+    else:
+        result = NO_RESULT if outcome.exit_code is None else FAILED
+    return commands.summarize(prepared, outcome, changed), result
 
 
 def after_tester(state: TeamState) -> str:

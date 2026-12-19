@@ -13,6 +13,8 @@ When the agent is done, ``changes()`` returns the batch as before/after text,
 which the user approves or rejects as a whole; ``apply_changes`` writes an
 approved batch to the project. ``restage`` puts a batch back, for an agent that
 revises it or (after ``seal``, which refuses every further change) only reads it.
+``undo_changes`` puts a written batch back, when a check of the project failed
+with it.
 
 Line endings are kept line by line (``restore_endings``): files can mix CRLF
 and LF, and the review diff doesn't show endings, so any ending the change
@@ -345,6 +347,49 @@ def apply_changes(
                 _set(target, before)
         raise
     return [change.path for change in batch], []
+
+
+def new_folders(project: str | Path, batch: list[Change]) -> list[str]:
+    """The folders that writing ``batch`` will create: the ones above its files
+    that don't exist yet, as project paths, each before the folders inside it.
+
+    Asked before the batch is written, so that ``undo_changes`` can remove
+    them again. Paths are checked as ``apply_changes`` checks them.
+    """
+    root = real_root(project)
+    folders: dict[str, None] = {}  # in the order found, each once
+    for change in batch:
+        if change.after is None:
+            continue
+        _, path = locate(root, change.path)
+        above = PurePosixPath(path).parts[1:-1]
+        for depth in range(1, len(above) + 1):
+            if not root.joinpath(*above[:depth]).exists():
+                folders["/" + "/".join(above[:depth])] = None
+    return list(folders)
+
+
+def undo_changes(
+    project: str | Path, batch: list[Change], folders: list[str], private: Private | None = None
+) -> tuple[list[str], list[str]]:
+    """Put a written batch back: every file as it was before, or none.
+
+    ``apply_changes`` the other way round, with the same checks. Every file
+    must still hold the ``after`` text that was written (or already its
+    ``before`` text: undoing twice is safe). If any doesn't, something
+    changed it since, so nothing is put back and those files are returned as
+    conflicts. Then the ``folders`` the batch created (``new_folders``) are
+    removed, innermost first, each only if it is empty.
+    Returns (restored paths, conflict paths); one of them is always empty.
+    """
+    backwards = [Change(change.path, change.after, change.before) for change in batch]
+    restored, conflicts = apply_changes(project, backwards, private)
+    if not conflicts:
+        root = real_root(project)
+        for folder in reversed(folders):
+            with contextlib.suppress(OSError, PathRefused):  # not empty, or gone: leave it
+                locate(root, folder)[0].rmdir()
+    return restored, conflicts
 
 
 def _set(target: Path, text: str | None) -> None:

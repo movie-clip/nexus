@@ -95,6 +95,27 @@ request -> orchestrator -+- scout ---------------------------------------------+
   impact: `compile`) run at once, without asking, in order, stopping at the
   first failure. The orchestrator reads their reports and can send the
   engineer to fix a failure. They don't use up rounds.
+
+  When a `verify` command ran and failed, the project is not left holding a
+  change that fails its own check. nexus **undoes the batch**: every file goes
+  back to what it held before, a file the batch created is removed (with the
+  folders the batch made for it, if they are empty), a deleted file is
+  restored. Then the failed command runs **once more, without the batch**:
+  - it passes: the batch broke it. The batch stays undone and is kept; the
+    orchestrator can send the engineer, which starts from it with the errors,
+    and that new batch needs your approval like any other.
+  - it does not pass either: nothing shows the batch broke it, so the batch is
+    **written again**, as you approved it, and the reports say the command
+    fails with and without it.
+
+  The undo is all or nothing: if any file of the batch no longer holds what
+  nexus wrote (the command reformatted it, say), nothing is put back and the
+  report names those files. A command that could not start, or ran out of
+  time, undoes nothing. Undo, the second run and the rewrite are separate saved
+  steps, so a run that stops between them resumes at the right one. Limit: if
+  nexus dies in the instant after writing a batch and before saving that step,
+  the folders that batch created are not remembered, and an undo would leave
+  them behind, empty.
 - The **tester** runs a build or test command and reports the result. It is
   not a model: the orchestrator picks a command by name from the project's
   config and fills in its params; see [Commands](#commands). Tests are run
@@ -287,7 +308,9 @@ filter = { pattern = "[A-Za-z_][A-Za-z0-9_.]*", description = "..." }
 - `verify` lists commands to run after every approved batch. Listing one is
   your approval, so it runs without asking even if set to `"ask"`. Each must
   be runnable without values from a model: all its required params have
-  defaults.
+  defaults. A `verify` command that fails makes nexus undo the batch and run
+  the command a second time (see Verify above), so list commands that are
+  quick and that give the same result when run twice.
 - The command runs without any variable named in nexus's `.env` (and without
   any `ANTHROPIC_*` variable) in its environment, with no input,
   and its whole process tree is killed at the time limit, or when you stop

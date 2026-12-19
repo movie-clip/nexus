@@ -74,8 +74,9 @@ Each round is one orchestrator decision and one step.
   temporary staging folder, never the project. It uses the same path rule,
   and refuses any `.env` file and anything inside a `.git` folder. Up to 60 calls; skills `tdd`
   and `codebase-design`.
-- If the user rejected its last batch, that batch is in state (`rejected`)
-  and is staged again before the engineer starts (`StagedBackend.restage`,
+- If its last batch was not applied (rejected, approved when a file had
+  changed on disk, or undone after a failed check), that batch is in state
+  (`unapplied`) and is staged again before the engineer starts (`StagedBackend.restage`,
   only files the project still matches). The engineer is shown the user's
   note and revises the batch instead of redoing the work.
 - If it staged anything, `review` checks the batch first. A read-only Deep
@@ -99,11 +100,18 @@ Each round is one orchestrator decision and one step.
   the process exits 4. `nexus.resume --decision approve|reject` re-enters
   `approve`. On approve, `apply` writes the whole batch, or none of it when
   any file changed on disk since staging (`staging.apply_changes`). On reject
-  it writes nothing and keeps the batch in `rejected`. Either way a `user`
-  report records the outcome.
+  it writes nothing. A batch that was not written is kept in `unapplied`.
+  Either way a `user` report records the outcome.
 - Only after a batch was written, `verify` runs the project's `verify`
   commands (impact: `compile`) without asking, stopping at the first failure;
   their reports have role `verify` and use no rounds.
+- `apply` keeps what it wrote in state (`applied`: the batch and the folders
+  it created). When a `verify` command ran and failed, three more plain-code
+  steps follow, each reporting as `verify`: `undo` puts the batch back
+  (`staging.undo_changes`, all or nothing); `recheck` runs that command again
+  on the restored project; and unless it passed there, `reapply` writes the
+  batch again. A batch that stays undone moves to `unapplied` with
+  `undone: <command>`, so the next engineer dispatch starts from it.
 
 ### Tester (`tester` in `team.build`): not a model
 
@@ -132,7 +140,7 @@ budget.
 | engineer | up to 60 per dispatch | staged files + free-text report | files yes (backend), report no |
 | review of a batch | up to 30 per review, at most 2 reviews a batch | verdict + findings | yes: JSON schema (structured output) |
 | fix round | up to 60, at most once a batch | staged files + free-text report | files yes (backend), report no |
-| tester, verify, approve, apply | 0 | plain code | n/a |
+| tester, verify, undo, recheck, reapply, approve, apply | 0 | plain code | n/a |
 
 From the trace analysis of 2026-10-10 (thread `team-20261008T002607`): the
 specialists cost $2.34 and the orchestrator $0.35. Inside the specialists,

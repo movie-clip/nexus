@@ -279,8 +279,10 @@ def test_verify_stops_at_the_first_failure(project, tmp_path):
     orch = ScriptedOrchestrator(decide("engineer", brief="b"), decide("finish", answer="a"))
     result = change_and_approve(project, tmp_path, orch)
 
-    (failed,) = [r for r in result.state["reports"] if r["role"] == "verify"]
+    # The failed command's own report, then what was done about it (tests/test_team_undo.py).
+    failed, *_ = [r for r in result.state["reports"] if r["role"] == "verify"]
     assert "Command: broken" in failed["report"] and "Result: FAILED" in failed["report"]
+    assert "Command: tests" not in str(result.state["reports"])
     assert not (project / "tracked.txt").exists()
 
 

@@ -2,8 +2,8 @@ import sys
 
 import pytest
 
-from nexus.project_fs import PathRefused
-from nexus.staging import Change, StagedBackend, apply_changes
+from nexus.project_fs import PathRefused, Private
+from nexus.staging import Change, StagedBackend, apply_changes, new_folders, undo_changes
 from tests.paths import NOT_SECRET_FILES, SECRET_FILES, link_folder, spellings
 
 CRLF_FILE = "class A {\r\n    int x = 1;\r\n}\r\n"
@@ -517,3 +517,82 @@ def test_a_sealed_batch_can_be_read_but_not_changed(project, backend):
     assert backend.changes() == batch
     assert "int x = 2;" in backend.read("/src/A.cs").file_data["content"]
     assert backend.read("/README.md").file_data["content"] == "hello\n"
+
+
+# --- undoing a written batch ---------------------------------------------------------
+
+
+def written_batch(project, backend):
+    """A batch that edits, creates (in new folders and an old one) and deletes, written."""
+    backend.edit("/src/A.cs", "int x = 1;", "int x = 2;")
+    backend.write("/new/deep/B.cs", "class B {}\n")
+    backend.write("/src/C.cs", "class C {}\n")
+    backend.delete("/README.md")
+    batch = backend.changes()
+    folders = new_folders(project, batch)
+    assert apply_changes(project, batch) == ([c.path for c in batch], [])
+    return batch, folders
+
+
+def test_the_folders_a_batch_will_create_are_found_before_it_is_written(project, backend):
+    backend.write("/new/deep/B.cs", "class B {}\n")
+    backend.write("/new/other/D.cs", "class D {}\n")
+    backend.write("/src/C.cs", "class C {}\n")
+    backend.delete("/README.md")
+
+    assert new_folders(project, backend.changes()) == ["/new", "/new/deep", "/new/other"]
+
+
+def test_a_batch_that_deletes_a_file_creates_no_folder(project):
+    assert new_folders(project, [Change("/gone/Old.cs", "x\n", None)]) == []
+
+
+def test_undo_puts_every_file_back_and_removes_the_folders_it_made(project, backend):
+    before = {p: raw(p) for p in sorted(project.rglob("*")) if p.is_file()}
+    batch, folders = written_batch(project, backend)
+    assert folders == ["/new", "/new/deep"]
+    assert (project / "new" / "deep" / "B.cs").exists() and not (project / "README.md").exists()
+
+    restored, conflicts = undo_changes(project, batch, folders)
+
+    assert (restored, conflicts) == ([c.path for c in batch], [])
+    assert {p: raw(p) for p in sorted(project.rglob("*")) if p.is_file()} == before
+    assert not (project / "new").exists()
+    assert (project / "src").is_dir()  # a folder that was there stays
+
+
+def test_undo_twice_changes_nothing_more(project, backend):
+    batch, folders = written_batch(project, backend)
+    undo_changes(project, batch, folders)
+    state = {p: raw(p) for p in sorted(project.rglob("*")) if p.is_file()}
+
+    assert undo_changes(project, batch, folders) == ([c.path for c in batch], [])
+    assert {p: raw(p) for p in sorted(project.rglob("*")) if p.is_file()} == state
+
+
+def test_undo_is_all_or_nothing_when_a_file_changed_since(project, backend):
+    batch, folders = written_batch(project, backend)
+    (project / "src" / "C.cs").write_bytes(b"edited by a tool\n")
+    (project / "new" / "deep" / "B.cs").unlink()  # leaves a folder the batch made empty
+    state = {p: raw(p) for p in sorted(project.rglob("*")) if p.is_file()}
+
+    assert undo_changes(project, batch, folders) == ([], ["/src/C.cs"])
+    assert {p: raw(p) for p in sorted(project.rglob("*")) if p.is_file()} == state
+    assert (project / "new" / "deep").is_dir()  # nothing was put back, folders included
+
+
+def test_undo_leaves_a_folder_that_holds_something_else(project, backend):
+    batch, folders = written_batch(project, backend)
+    (project / "new" / "notes.txt").write_bytes(b"mine\n")
+
+    assert undo_changes(project, batch, folders)[1] == []
+    assert not (project / "new" / "deep").exists()  # empty, so removed
+    assert raw(project / "new" / "notes.txt") == b"mine\n"
+
+
+def test_undo_refuses_what_apply_refuses(project, backend):
+    batch, folders = written_batch(project, backend)
+
+    with pytest.raises(PathRefused, match="private in this project"):
+        undo_changes(project, batch, folders, Private(("src",)))
+    assert (project / "new" / "deep" / "B.cs").exists()  # nothing was put back
