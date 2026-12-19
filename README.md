@@ -147,8 +147,7 @@ read, glob and grep inside `--project` and nothing else. Write tools are not off
 by permission rules anyway, paths outside the project are blocked, secrets
 files are unreadable, and there is no shell. For every agent the real file a
 path means is what counts (`src/nexus/project_fs.py`): another spelling of
-`.env`, a drive path or a link out of the project is refused. One limit: a
-hard link to a secrets file under another name reads as an ordinary file. The
+`.env`, a drive path or a link out of the project is refused. The
 project's own `AGENTS.md` / `CLAUDE.md` are loaded when present.
 
 **Secrets files** are files no agent can read, change, or find with a search,
@@ -157,6 +156,16 @@ in any folder and in any case: `.env`, `.env.*`, `.envrc`, `.netrc`,
 usual names (`id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519`). The `.env` names
 are the ones the Deep Agents and Claude Code docs deny in their examples; the
 rest is nexus's own list.
+
+A file can have a second name, a hard link, that opens the same content:
+`notes.txt` may be another name of `.env`, in the project or outside it. So
+before an agent opens or changes a file that has more than one name, nexus
+lists its names and refuses the file when one of them is a secrets file, one
+of the project's private files (below), or, for a change, a file inside
+`.git`. A file whose names can't be listed is refused. A listing still shows
+the other name; only its content is closed. One limit: Windows can list a
+file's names and other systems can't, so there a hard link to a secrets file
+under another name reads as an ordinary file.
 
 **Private files** are a project's own files that no agent may open: bank
 statements, exported data, anything that should not go to the model's API or

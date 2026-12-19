@@ -20,6 +20,10 @@ So nexus decides on the real file:
   and the files the project's config marks private (its ``private`` patterns).
   It judges the canonical path too, so a private file is refused under every
   spelling and through every link, and no listing or search shows it.
+* ``refuse_read`` and ``refuse_change`` are the whole rule for one located
+  file. A file can have a second name, a hard link, which no path shows:
+  ``/notes.txt`` may be another name of ``/.env``. So for a file with more
+  than one name they list the names (``names_of``) and judge each one.
 
 ``ProjectFiles`` is a read-only Deep Agents backend built on them: the scout,
 the reviewer and the ask agent read the project through it, and so does the
@@ -27,14 +31,19 @@ engineer's ``StagedBackend`` (``nexus.staging``). Deep Agents' own permission
 rules (``nexus.agents``) still run first, on the path as the agent wrote it;
 this is the layer under them, at the point where a file is opened.
 
-One thing a path can't show: a hard link to a secrets file under another name
-reads as an ordinary file.
+A file's names are listed on Windows only; other systems have no call for
+it, so there a hard link to a secrets file under another name reads as an
+ordinary file.
 """
 
+import ctypes
 import dataclasses
+import functools
 import os
+import sys
 from collections.abc import Callable
 from pathlib import Path, PurePosixPath
+from typing import Any
 
 import wcmatch.glob as wcglob
 from deepagents.backends import FilesystemBackend
@@ -165,19 +174,6 @@ class Private:
         """Whether no agent may open, list or find the file at this path."""
         return is_secret(path) or self.marked(path)
 
-    def refuse_read(self, path: str) -> None:
-        """Raise ``PathRefused`` if no agent may open the file at this path."""
-        if is_secret(path):
-            raise PathRefused(f"'{path}' is a secrets file; agents may not open it")
-        if self.marked(path):
-            raise PathRefused(f"'{path}' is private in this project; agents may not open it")
-
-    def refuse_change(self, path: str) -> None:
-        """Raise ``PathRefused`` if no agent may change the file at this path."""
-        self.refuse_read(path)
-        if in_git(path):
-            raise PathRefused(f"'{path}' is inside a .git folder; agents may not change it")
-
     def globs(self) -> list[str]:
         """The same files as patterns for Deep Agents' permission rules, which
         run first, on the path as the agent wrote it (``nexus.agents``): the
@@ -201,6 +197,135 @@ def _pattern_problem(pattern: str) -> str | None:
     return None
 
 
+def refuse_read(root: Path, real: Path, path: str, private: Private) -> None:
+    """Raise ``PathRefused`` if no agent may open this file. ``real`` and
+    ``path`` are what ``locate`` returned for it."""
+    _refuse(root, real, path, private, changing=False)
+
+
+def refuse_change(root: Path, real: Path, path: str, private: Private) -> None:
+    """Raise ``PathRefused`` if no agent may change this file. ``real`` and
+    ``path`` are what ``locate`` returned for it."""
+    _refuse(root, real, path, private, changing=True)
+
+
+def _refuse(root: Path, real: Path, path: str, private: Private, changing: bool) -> None:
+    found = _forbidden(path, private, changing)
+    if found:
+        raise PathRefused(f"'{path}' is {found[0]}; agents may not {found[2]} it")
+    for name in _other_names(real, path):
+        # A name outside the project can only be judged by the name itself.
+        inside = name.is_relative_to(root)
+        other = "/" + (name.relative_to(root).as_posix() if inside else name.name)
+        found = _forbidden(other, private if inside else Private(), changing and inside)
+        if found:
+            raise PathRefused(
+                f"'{path}' is another name of {found[1]}; agents may not {found[2]} it"
+            )
+
+
+def _forbidden(path: str, private: Private, changing: bool) -> tuple[str, str, str] | None:
+    """Why no agent may open the file at a canonical path, or with ``changing``
+    change it: what the file is, the same after "another name of", and what
+    agents may not do. None if they may."""
+    if is_secret(path):
+        return "a secrets file", "a secrets file", "open"
+    if private.marked(path):
+        return "private in this project", "a file that is private in this project", "open"
+    if changing and in_git(path):
+        return "inside a .git folder", "a file inside a .git folder", "change"
+    return None
+
+
+def _other_names(real: Path, path: str) -> list[Path]:
+    """Every name of a file that has more than one (hard links), itself
+    included; none for a file with one name, or for no file. ``PathRefused``
+    when the file has more and they can't be listed: it is not opened then."""
+    if sys.platform != "win32":
+        return []
+    try:
+        if os.stat(real).st_nlink == 1:
+            return []
+        names = names_of(real)
+    except FileNotFoundError:
+        return []  # nothing to open; or a new file, which has no other name
+    except OSError:
+        names = []
+    # The list must hold the file itself, or it is not this file's list.
+    if os.path.normcase(real) not in {os.path.normcase(name) for name in names}:
+        raise PathRefused(
+            f"'{path}' has more than one name and nexus could not list them; agents may not open it"
+        )
+    return names
+
+
+FIRST_NAME_CHARS = 512  # the buffer for one name; it grows when a name is longer
+_ERROR_HANDLE_EOF = 38
+_ERROR_MORE_DATA = 234
+
+
+def names_of(real: Path) -> list[Path]:
+    """Every name of the file at ``real``: itself and its hard links, which
+    are all on its volume. ``OSError`` when they can't be listed. Windows
+    only (``FindFirstFileNameW``); other systems have no call that lists them."""
+    if sys.platform != "win32":
+        raise OSError("a file's names can be listed on Windows only")
+    api = _kernel32()
+    file = str(real)
+    # Names come back from the volume's root, so find where that is.
+    volume = ctypes.create_unicode_buffer(len(file) + 1)
+    if not api.GetVolumePathNameW(file, volume, len(volume)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    buffer = ctypes.create_unicode_buffer(FIRST_NAME_CHARS)
+    size = ctypes.c_ulong(len(buffer))
+    no_handle = ctypes.c_void_p(-1).value
+    handle = api.FindFirstFileNameW(file, 0, ctypes.byref(size), buffer)
+    while handle == no_handle and ctypes.get_last_error() == _ERROR_MORE_DATA:
+        buffer = ctypes.create_unicode_buffer(size.value)  # `size` is what it needs
+        handle = api.FindFirstFileNameW(file, 0, ctypes.byref(size), buffer)
+    if handle == no_handle:
+        raise ctypes.WinError(ctypes.get_last_error())
+    names = [buffer.value]
+    try:
+        while True:
+            size = ctypes.c_ulong(len(buffer))
+            if api.FindNextFileNameW(handle, ctypes.byref(size), buffer):
+                names.append(buffer.value)
+            elif ctypes.get_last_error() == _ERROR_MORE_DATA:
+                buffer = ctypes.create_unicode_buffer(size.value)
+            elif ctypes.get_last_error() == _ERROR_HANDLE_EOF:
+                break
+            else:
+                raise ctypes.WinError(ctypes.get_last_error())
+    finally:
+        api.FindClose(handle)
+    return [Path(volume.value.rstrip("\\") + name) for name in names]
+
+
+@functools.cache
+def _kernel32() -> Any:
+    """Windows' kernel32 with the calls ``names_of`` makes, typed."""
+    if sys.platform != "win32":
+        raise OSError("Windows only")
+    from ctypes import wintypes
+
+    api = ctypes.WinDLL("kernel32", use_last_error=True)
+    api.GetVolumePathNameW.argtypes = [wintypes.LPCWSTR, wintypes.LPWSTR, wintypes.DWORD]
+    api.GetVolumePathNameW.restype = wintypes.BOOL
+    api.FindFirstFileNameW.argtypes = [
+        wintypes.LPCWSTR,
+        wintypes.DWORD,
+        wintypes.LPDWORD,
+        wintypes.LPWSTR,
+    ]
+    api.FindFirstFileNameW.restype = wintypes.HANDLE
+    api.FindNextFileNameW.argtypes = [wintypes.HANDLE, wintypes.LPDWORD, wintypes.LPWSTR]
+    api.FindNextFileNameW.restype = wintypes.BOOL
+    api.FindClose.argtypes = [wintypes.HANDLE]
+    api.FindClose.restype = wintypes.BOOL
+    return api
+
+
 READ_ONLY = "Error: this agent can read the project but not change it"
 
 
@@ -215,8 +340,8 @@ class ProjectFiles(BackendProtocol):
 
     def readable(self, virtual: str) -> str:
         """The canonical path of something an agent may read, or ``PathRefused``."""
-        _, path = locate(self.root, virtual)
-        self.private.refuse_read(path)
+        real, path = locate(self.root, virtual)
+        refuse_read(self.root, real, path, self.private)
         return path
 
     def _listed(self) -> Callable[[str], bool]:
@@ -242,13 +367,14 @@ class ProjectFiles(BackendProtocol):
 
     def _searched(self) -> Callable[[str], bool]:
         """A check for the files of one text search: whether an agent may see
-        text from the file. Each file is judged by the real file it is."""
+        text from the file. Each file is judged as when it is read."""
         files: dict[str, bool] = {}
 
         def shown(found: str) -> bool:
             if found not in files:
                 try:
-                    files[found] = not self.private.hidden(locate(self.root, found)[1])
+                    self.readable(found)
+                    files[found] = True
                 except PathRefused:
                     files[found] = False
             return files[found]
@@ -268,11 +394,13 @@ class ProjectFiles(BackendProtocol):
         responses = []
         for given in paths:
             try:
-                _, path = locate(self.root, given)
+                real, path = locate(self.root, given)
             except PathRefused:
                 responses.append(FileDownloadResponse(path=given, error="invalid_path"))
                 continue
-            if self.private.hidden(path):
+            try:
+                refuse_read(self.root, real, path, self.private)
+            except PathRefused:
                 responses.append(FileDownloadResponse(path=given, error="permission_denied"))
             else:
                 responses.extend(self.files.download_files([path]))

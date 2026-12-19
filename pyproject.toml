@@ -56,4 +56,5 @@ source = ["nexus"]
 fail_under = 98
 exclude_also = [
     'if __name__ == "__main__":',
+    'if sys.platform != "win32":',  # nexus is developed and tested on Windows
 ]

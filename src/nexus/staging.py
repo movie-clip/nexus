@@ -51,7 +51,14 @@ from deepagents.backends.protocol import (
 )
 from deepagents.backends.utils import perform_string_replacement
 
-from nexus.project_fs import PathRefused, Private, ProjectFiles, locate, real_root
+from nexus.project_fs import (
+    PathRefused,
+    Private,
+    ProjectFiles,
+    locate,
+    real_root,
+    refuse_change,
+)
 
 
 @dataclass(frozen=True)
@@ -88,8 +95,8 @@ class StagedBackend(BackendProtocol):
 
     def _changeable(self, file_path: str) -> str:
         """``_name`` for a file the agent wants to change; ``PathRefused`` if it may not."""
-        path = self._name(file_path)
-        self.private.refuse_change(path)
+        real, path = locate(self.root, file_path)
+        refuse_change(self.root, real, path, self.private)
         return self._names.setdefault(os.path.normcase(path), path)
 
     def _project_file(self, path: str) -> Path:
@@ -302,7 +309,7 @@ def apply_changes(
     targets = []
     for change in batch:
         target, path = locate(root, change.path)
-        private.refuse_change(path)
+        refuse_change(root, target, path, private)
         targets.append((change, target))
     current: dict[str, str | None] = {}
     conflicts = []
