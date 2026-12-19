@@ -61,7 +61,8 @@ by a demo; a live run backs it where a test can't reach the real API.
 | Every prompt that asks for `path:line` citations (scout, reviewer, `ask`) tells the agent to take line numbers from `grep` in "content" mode, because `read_file` shows text without them | citation tests; one real run on impact (thread `smoke-20261218-b`): all 17 cited lines exact, where the same question had four lines 1 to 3 off before | 2026-12-18 |
 | Specialists can't start Deep Agents' sub-subagents (`task`), whose calls no limit would count: the tool is not offered and is refused if called | hidden-tool tests | pre-F |
 | Each request has a budget (`--budget`): the orchestrator sees spent and left, and once it is spent only "finish" is offered | budget tests; CLI flag test | pre-F |
-| Every model call is priced and logged as it ends (`model call 7 (scout): $0.03, run so far $0.41`); a failed run shows what the attempt spent, the failed step included, and an interrupted one logs it | cost meter tests | pre-F |
+| Every model call is priced and logged as it ends (`model call 7 (scout): $0.03, run so far $0.41`); a failed run shows what the attempt spent, and an interrupted one logs it | cost meter tests | pre-F |
+| What an unfinished step spent is added to the saved run when the attempt ends, by an error or by Ctrl+C: the run's cost and the request's budget count it, and a step that keeps failing ends with only "finish" offered. The step is still the next one, `--show` still gives its error, and if the cost can't be saved that is logged and the failure reported as before. A run killed outright loses its unfinished step's cost | failed-cost tests (`tests/test_failed_cost.py`): each specialist, the orchestrator after `begin`, after a specialist and after an approval, the `ask` pipeline, two failures in a row, Ctrl+C | 2026-12-19 |
 | An incomplete orchestrator decision (a step without its brief, command or answer) goes back to the model with the problem named, up to twice, before the round fails | decision-fix tests | pre-F |
 | A test command that exits 0 but wrote no results file, an unreadable one, or one with 0 tests run is reported FAILED, not succeeded | results-file tests (`test_exit_0_without_test_results_is_a_failure`) | F |
 | A test command that exits 0 while its results file lists failed tests (by count, by case, or as the run's own result) is reported FAILED, and a verify chain stops there | results-file tests (`test_exit_0_with_failed_tests_is_a_failure`) | 2026-12-18 |
@@ -78,8 +79,6 @@ by a demo; a live run backs it where a test can't reach the real API.
 List a defect here when one is found, and remove it when its fix and test
 land. Found in the review of 2026-12-18, fixes planned in this order:
 
-- What a failed step spent is not in the run's cost, so the request's budget
-  doesn't count it.
 - Only `.env` and `.env.*` count as secrets files (not `.envrc` or key files),
   a project can't name files of its own that agents must not read, and a hard
   link to a secrets file under another name reads as an ordinary file.

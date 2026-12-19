@@ -295,5 +295,5 @@ def test_a_failed_step_still_counts_what_it_spent(project):
     scout = scripted(priced_search(10_000))  # then the script runs out: the step fails
     result = run_team(project, orch, {"scout": [scout]})
     assert (result.status, result.failed_node) == ("failed", "scout")
-    assert result.state["cost_usd"] == 0  # the failed step's cost never reached state
     assert result.spent_usd == pytest.approx(0.10)
+    assert result.state["cost_usd"] == pytest.approx(0.10)  # see test_failed_cost.py

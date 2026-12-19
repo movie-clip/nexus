@@ -160,7 +160,7 @@ def test_a_failed_run_shows_what_the_attempt_spent(cli, monkeypatch, project, ca
     failed = RunResult("t", "failed", {"cost_usd": 0.25}, "scout", "boom", spent_usd=0.4)
     assert nexus_cli.show(failed) == 3
     err = capsys.readouterr().err
-    assert "[failed] thread=t cost=$0.2500 (this attempt spent $0.4000" in err
+    assert "[failed] thread=t cost=$0.2500 (this attempt spent $0.4000)\n" in err
 
 
 def test_a_follow_up_shows_what_this_request_cost(cli, capsys):

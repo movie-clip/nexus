@@ -41,7 +41,7 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.graph.state import CompiledStateGraph
-from langgraph.types import Command, StateSnapshot
+from langgraph.types import Command, PregelTask, StateSnapshot
 from pydantic import TypeAdapter, ValidationError
 
 from nexus import tracing
@@ -70,7 +70,7 @@ class RunResult:
     error: str | None = None
     waiting_for: Any = None  # what the paused node asked (the interrupt value)
     # What this start or resume spent, every model call counted, including a
-    # step that failed (its cost never reaches state["cost_usd"]).
+    # step that failed (see _save_unfinished_cost for how that reaches the state).
     spent_usd: float = 0.0
     # Completed, and the pipeline takes a follow-up message on this thread.
     follow_ups: bool = False
@@ -272,7 +272,7 @@ def saved_run(
     snapshot = graph.get_state(config)
     if snapshot.interrupts or not snapshot.next:
         return _settled(graph, thread_id, snapshot)
-    failed = next((task for task in snapshot.tasks if task.error), None)
+    failed = _failed_task(graph, snapshot)
     return RunResult(
         thread_id,
         "failed",
@@ -280,6 +280,60 @@ def saved_run(
         failed_node=failed.name if failed else snapshot.next[0],
         error=str(failed.error) if failed else "the run was cut off before this step finished",
     )
+
+
+def _failed_task(graph: CompiledStateGraph, snapshot: StateSnapshot) -> PregelTask | None:
+    """The task a run failed at, with its error; None if it didn't fail there.
+
+    LangGraph keeps a task's error with the save it failed after. When the
+    failed step's cost was then added (``_save_unfinished_cost``), that made a
+    newer save, so the error is one save back.
+    """
+    failed = next((task for task in snapshot.tasks if task.error), None)
+    if failed is None and snapshot.metadata and snapshot.metadata.get("source") == "update":
+        if snapshot.parent_config is not None:
+            before = graph.get_state(snapshot.parent_config)
+            failed = next((task for task in before.tasks if task.error), None)
+    return failed
+
+
+def _save_unfinished_cost(
+    graph: CompiledStateGraph, config: RunnableConfig, meter: CostMeter
+) -> None:
+    """Add what the unfinished step spent to the saved run's cost.
+
+    A step that raises, or is cut off, writes nothing to the state, so its
+    model calls would be missing from the run's cost and from the request's
+    budget. ``update_state`` is LangGraph's call for changing a saved run from
+    outside: the amount is added as if the last finished step had written it,
+    and the unfinished step is still the next one. Never raises: the attempt
+    already ended some other way, and that is what the user must see.
+    """
+    lost = meter.unsaved
+    if lost <= 0:
+        return
+    saved: RunnableConfig = {
+        "configurable": config["configurable"],
+        # Kept with the new save, or the next resume can't find the graph (see _saved).
+        "metadata": {"pipeline": graph.get_name()},
+    }
+    try:
+        before = graph.get_state(saved)
+        graph.update_state(saved, {"cost_usd": lost})
+        after = graph.get_state(saved)
+    except Exception as exc:
+        log.warning("could not add the unfinished step's $%.4f to the run's cost: %r", lost, exc)
+        return
+    added = after.values.get("cost_usd", 0.0) - before.values.get("cost_usd", 0.0)
+    if abs(added - lost) > 1e-9 or after.next != before.next:
+        log.warning(
+            "adding the unfinished step's $%.4f to the run's cost went wrong: "
+            "cost rose by $%.4f, next step %s (was %s)",
+            lost,
+            added,
+            after.next,
+            before.next,
+        )
 
 
 def _settled(graph: CompiledStateGraph, thread_id: str, snapshot: StateSnapshot) -> RunResult:
@@ -305,7 +359,7 @@ def _drive(
             "metadata": {**config["metadata"], **trace["metadata"]},
         }
     try:
-        result = _stream(graph, payload, config)
+        result = _stream(graph, payload, config, meter)
         result.spent_usd = meter.total
         return result
     finally:
@@ -314,19 +368,26 @@ def _drive(
         tracing.flush()
 
 
-def _stream(graph: CompiledStateGraph, payload: Any, config: RunnableConfig) -> RunResult:
+def _stream(
+    graph: CompiledStateGraph, payload: Any, config: RunnableConfig, meter: CostMeter
+) -> RunResult:
     thread_id = config["configurable"]["thread_id"]
     try:
         for update in graph.stream(payload, config=config, stream_mode="updates"):
+            # A step finished and its writes are saved; the next hasn't started.
+            meter.step_finished()
             for node, delta in update.items():
                 if node == "__interrupt__":
                     continue
                 # Key names only: values may hold data that shouldn't reach logs.
                 log.info("node=%s wrote=%s", node, sorted(delta or {}))
-    except Exception as exc:
+    except BaseException as exc:
+        _save_unfinished_cost(graph, config, meter)
+        if not isinstance(exc, Exception):
+            raise  # Ctrl+C: the run was cut off, not failed
         # The checkpoint keeps every finished step and names the failed task.
         snapshot = graph.get_state(config)
-        failed = next((t for t in snapshot.tasks if t.error), None)
+        failed = _failed_task(graph, snapshot)
         result = RunResult(
             thread_id,
             "failed",

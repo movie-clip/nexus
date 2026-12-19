@@ -1,6 +1,7 @@
 """Scripted stand-ins for Claude: no API calls, no cost."""
 
 import json
+from typing import Any
 
 import anthropic
 import httpx2
@@ -84,20 +85,22 @@ def scripted(*steps: AIMessage) -> ScriptedModel:
 
 
 class FailingModel(ScriptedModel):
-    """A scripted model whose call number ``fail_on`` raises, as an API error would."""
+    """A scripted model whose call number ``fail_on`` raises: ``error``, or
+    what an API error would look like."""
 
     fail_on: int = 0
     calls: int = 0
+    error: Any = None
 
     def _generate(self, messages, *args, **kwargs):
         self.calls += 1
         if self.calls == self.fail_on:
-            raise RuntimeError("injected API failure")
+            raise self.error or RuntimeError("injected API failure")
         return super()._generate(messages, *args, **kwargs)
 
 
-def failing(*steps: AIMessage, fail_on: int) -> FailingModel:
-    model = FailingModel(messages=iter(steps), fail_on=fail_on)
+def failing(*steps: AIMessage, fail_on: int, error: BaseException | None = None) -> FailingModel:
+    model = FailingModel(messages=iter(steps), fail_on=fail_on, error=error)
     model.seen_tools, model.seen_tool_choice, model.seen_prompts = [], [], []
     return model
 

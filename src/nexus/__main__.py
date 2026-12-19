@@ -113,8 +113,8 @@ def show(result: RunResult, as_json: bool = False, saved: bool = False) -> int:
         # A live run logs its error as it fails; a saved one has only this.
         print(f"Stopped at step {result.failed_node}: {result.error}", file=sys.stderr)
     elif result.status == "failed":
-        # The failed step's spending is not in the run's cost; show it.
-        line += f" (this attempt spent ${result.spent_usd:.4f}, the failed step included)"
+        # The run's cost includes what the failed step spent; this attempt's share:
+        line += f" (this attempt spent ${result.spent_usd:.4f})"
     print(line, file=sys.stderr)
     revision = result.state.get("revision")
     if revision:

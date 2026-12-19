@@ -141,11 +141,14 @@ class CostMeter(BaseCallbackHandler):
 
     Attached to the run's config, it sees every call: the orchestrator's and
     those inside each specialist. ``total`` is what this attempt has spent,
-    including a step that later failed, whose cost never reaches the state.
+    including a step that later failed. ``unsaved`` is the part of it spent
+    since a step last finished (``step_finished``): the cost of the step now
+    running, which reaches the run's state only if that step finishes.
     """
 
     def __init__(self) -> None:
         self.total = 0.0
+        self.unsaved = 0.0
         self.calls = 0
         self._lock = threading.Lock()
         self._who: dict[UUID, str] = {}
@@ -178,8 +181,14 @@ class CostMeter(BaseCallbackHandler):
             who = self._who.pop(run_id, "model")
             self.calls += 1
             self.total += cost
+            self.unsaved += cost
             calls, total = self.calls, self.total
         log.info("model call %d (%s): $%.4f, run so far $%.4f", calls, who, cost, total)
+
+    def step_finished(self) -> None:
+        """A step of the run finished: its cost is in the run's state now."""
+        with self._lock:
+            self.unsaved = 0.0
 
     def on_llm_error(self, error: BaseException, *, run_id: UUID, **kwargs: Any) -> None:
         with self._lock:

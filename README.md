@@ -126,8 +126,11 @@ request -> orchestrator -+- scout -----------------------------------+
   follow-up is a new request with its own rounds and budget; the printed cost
   is the whole run's, plus this request's after a follow-up.
 - Every model call is logged with its cost as it ends, e.g.
-  `model call 7 (scout): $0.0312, run so far $0.4123`. A failed run also shows
-  what the failed step spent, which isn't part of the run's recorded cost.
+  `model call 7 (scout): $0.0312, run so far $0.4123`. What a failed step
+  spent is added to the run's cost, so the request's budget counts it and a
+  step that keeps failing runs out of budget instead of retrying for free. The
+  same holds when you stop a run with Ctrl+C. Only a run killed outright (a
+  closed terminal, a power cut) loses what its unfinished step spent.
 - **Skills**: the reviewer and engineer carry [Agent Skills](https://agentskills.io)
   from `src/nexus/skills/`, adapted from [mattpocock/skills](https://github.com/mattpocock/skills).
   Reviewer: `code-review` (a Standards pass and a Spec pass, reported apart)
