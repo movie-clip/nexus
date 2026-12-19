@@ -13,9 +13,9 @@ import pytest
 
 from nexus import __main__ as nexus_cli
 from nexus import commands
-from nexus.pipelines import team
+from nexus.pipelines import ask, team
 from nexus.run import NEXUS_ROOT, RunResult, open_runs_db, resume_pipeline, run_pipeline
-from tests.fakes import ScriptedOrchestrator, decide
+from tests.fakes import ScriptedOrchestrator, decide, final, scripted
 from tests.test_team_engineer import ORIGINAL, engineer_that_edits, make_graph
 
 needs_git = pytest.mark.skipif(shutil.which("git") is None, reason="git not installed")
@@ -181,6 +181,60 @@ def test_each_request_of_a_thread_keeps_its_own(repo):
     first, second = result.state["turns"][0]["revision"], result.state["revision"]
     assert (first["commit"], first["dirty"]) == (head(repo), False)
     assert (second["commit"], second["dirty"]) == (head(repo), True)
+
+
+# --- the ask pipeline records it too --------------------------------------------------
+
+
+def ask_once(project):
+    graph = ask.build(model_factory=lambda: scripted(final("2 meters."))).compile(name="ask")
+    inputs = {"request": "How high is a jump?", "project": str(project)}
+    return run_pipeline(graph, "t", inputs, open_runs_db())
+
+
+@needs_git
+def test_an_ask_request_records_the_project_commit_and_the_nexus_commit(repo):
+    """Before, only team runs did: an ask run couldn't be used as a test case."""
+    result = ask_once(repo)
+    nexus_commit, nexus_dirty = commands.git_revision(NEXUS_ROOT)
+    assert result.status == "completed"
+    assert result.state["answer"] == "2 meters."
+    assert result.state["revision"] == {
+        "commit": head(repo),
+        "dirty": False,
+        "nexus_commit": nexus_commit,
+        "nexus_dirty": nexus_dirty,
+    }
+
+
+@needs_git
+def test_an_ask_request_on_uncommitted_changes_says_so(repo, caplog):
+    (repo / "Notes.txt").write_text("todo\n")
+    with caplog.at_level("WARNING", logger="nexus.revision"):
+        result = ask_once(repo)
+    assert (result.state["revision"]["commit"], result.state["revision"]["dirty"]) == (
+        head(repo),
+        True,
+    )
+    assert "uncommitted changes" in caplog.text
+
+
+def test_an_ask_request_on_a_folder_that_is_not_a_repository_records_no_commit(project):
+    result = ask_once(project)
+    assert result.status == "completed"
+    assert (result.state["revision"]["commit"], result.state["revision"]["dirty"]) == (None, False)
+
+
+def test_the_ask_graph_starts_by_recording_it():
+    graph = ask.build().compile()
+    edges = {(edge.source, edge.target) for edge in graph.get_graph().edges}
+    assert edges == {("__start__", "begin"), ("begin", "answer"), ("answer", "__end__")}
+
+
+@needs_git
+def test_an_ask_run_shows_its_commit(repo, capsys):
+    assert nexus_cli.show(ask_once(repo)) == 0
+    assert f"project: commit {head(repo)}\n" in capsys.readouterr().err
 
 
 # --- what a person is shown ----------------------------------------------------------

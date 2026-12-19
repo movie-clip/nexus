@@ -1,8 +1,9 @@
 """Answer an engineering request about a project with one read-only agent.
 
-    START -> answer -> END
+    START -> begin -> answer -> END
 
-One Deep Agent explores the project with read-only file tools (ls, read_file,
+``begin`` (``nexus.revision``) records the commit the project is at. Then one
+Deep Agent explores the project with read-only file tools (ls, read_file,
 glob, grep) in at most ``MAX_MODEL_CALLS`` model calls, and answers in text.
 See ``nexus.agents.read_only_agent`` for what it cannot do.
 The ``team`` pipeline answers the same requests with an orchestrator and
@@ -18,6 +19,7 @@ from pydantic import AfterValidator
 
 from nexus.agents import CITING_LINES, StepLimit, existing_dir, read_only_agent, run_agent
 from nexus.models import make_model
+from nexus.revision import Revision, begin
 from nexus.state import BaseState
 
 SYSTEM_PROMPT = f"""\
@@ -45,6 +47,7 @@ class AskInput(TypedDict):
 class AskState(BaseState, total=False):
     request: str
     project: str
+    revision: Revision  # set by begin
     answer: str
 
 
@@ -67,8 +70,10 @@ def build(model_factory: Callable[[], BaseChatModel] = make_model) -> StateGraph
     # No graph-level retry policy here: one agent run is many model calls, and
     # re-running it would repeat their cost. The Anthropic SDK already retries
     # each call on 429, 5xx and connection errors.
+    graph.add_node("begin", begin)
     graph.add_node("answer", answer)
-    graph.add_edge(START, "answer")
+    graph.add_edge(START, "begin")
+    graph.add_edge("begin", "answer")
     graph.add_edge("answer", END)
     return graph
 

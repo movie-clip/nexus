@@ -28,7 +28,7 @@ by a demo; a live run backs it where a test can't reach the real API.
 | The round cap holds: with no rounds left, only "finish" is offered (verified against the live API) | round-cap tests; live schema call | B |
 | On the same question the team matches the single agent's answer quality at lower cost (live: $0.22 vs $0.34, both correct) | live comparison, 2026-10-07 | B |
 | A failed run resumes from the failed step; finished steps are not run again | resume test counting node calls | C |
-| Each request of a team run records the commit its project was at when it began, whether git also reported uncommitted changes, and nexus's own commit; it is read once (answering an approval later doesn't replace it), kept per request across follow-ups, printed with the run's status, and never a reason to refuse a run | revision tests (clean, changed, untracked, no commit yet, not a repository, no git; a commit made while a run waits; a follow-up after an applied batch) | 2026-12-18 |
+| Each request, of a team run or an `ask` run, records the commit its project was at when it began, whether git also reported uncommitted changes, and nexus's own commit; it is read once (answering an approval later doesn't replace it), kept per request across follow-ups, printed with the run's status, and never a reason to refuse a run | revision tests (clean, changed, untracked, no commit yet, not a repository, no git; a commit made while a run waits; a follow-up after an applied batch; the `ask` pipeline) | 2026-12-18, `ask` 2026-12-19 |
 | A specialist that failed partway starts over when the run is resumed: it sees its brief and none of its earlier steps, the engineer's report and batch come from that one attempt, and a saved run holds no steps from inside an agent | specialist resume tests (engineer, scout, reviewer; scripted model that fails on its second call) | 2026-12-18 |
 | `run` refuses a thread id that already exists; only `resume` continues one | existing-thread test | C |
 | The engineer's edits are staged, never written directly; the run pauses with one diff for the whole batch | engineer flow tests; live run on impact (project untouched while paused) | C |
@@ -78,7 +78,6 @@ by a demo; a live run backs it where a test can't reach the real API.
 List a defect here when one is found, and remove it when its fix and test
 land. Found in the review of 2026-12-18, fixes planned in this order:
 
-- The `ask` pipeline doesn't record the commit the project is at.
 - What a failed step spent is not in the run's cost, so the request's budget
   doesn't count it.
 - Only `.env` and `.env.*` count as secrets files (not `.envrc` or key files),

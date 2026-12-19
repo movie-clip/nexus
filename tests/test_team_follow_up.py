@@ -4,6 +4,7 @@ import pytest
 
 from nexus.models import PRICES
 from nexus.pipelines import team
+from nexus.revision import revision_of
 from nexus.run import open_runs_db, resume_pipeline, run_pipeline
 from tests.fakes import ScriptedOrchestrator, decide, final, scripted, tool_call, user_text
 from tests.test_team_engineer import ORIGINAL, engineer_that_edits
@@ -56,7 +57,7 @@ def test_a_follow_up_sees_the_conversation_and_every_report(project):
             "answer": "PLAN: 1. raise Speed.",
             "reports_at_end": 1,
             "cost_at_end": 0,
-            "revision": team.revision_of(str(project)),  # see test_revision.py
+            "revision": revision_of(str(project)),  # see test_revision.py
         }
     ]
     sent = user_text(orch.calls[-1][1])

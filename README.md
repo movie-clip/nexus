@@ -136,7 +136,8 @@ request -> orchestrator -+- scout -----------------------------------+
   descriptions and reads one in full when a task matches; they are read-only
   and never part of a batch. What was changed from the originals, and why, is
   in `src/nexus/skills/README.md`.
-- `--pipeline ask` uses a single agent instead (`pipelines/ask.py`).
+- `--pipeline ask` uses a single agent instead (`pipelines/ask.py`). It
+  records the project's commit the same way.
 
 The scout, the reviewer and `--pipeline ask` are **read-only**: they can list,
 read, glob and grep inside `--project` and nothing else. Write tools are not offered, writes are denied
@@ -305,6 +306,7 @@ src/nexus/
   project_fs.py   the one rule for paths (the real file decides) and ProjectFiles, the read-only project backend
   staging.py      StagedBackend (the engineer's writes go here) and apply_changes
   commands.py     the tester's commands: per-project config, checks, running, reports
+  revision.py     `begin`, every pipeline's first step: the commit the project (and nexus) is at
   resume.py       `python -m nexus.resume`
   __main__.py     `python -m nexus "<request>"`
   run.py          the CLI: loads a graph from langgraph.json, validates inputs, runs, reports
