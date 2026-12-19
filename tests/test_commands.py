@@ -164,8 +164,15 @@ def test_the_portfolio_config_is_valid():
 
     config = commands.load_config(NEXUS_ROOT / "projects" / "portfolio.toml")
     assert set(config.commands) == {"typecheck", "frontend-tests", "backend-tests"}
-    assert config.verify == []  # nothing runs without asking until the user says so
-    assert {spec.approval for spec in config.commands.values()} == {"ask"}
+    # The user's choice (2026-12-19): the type check runs without asking, after
+    # every approved change too; the test suites still pause for an OK.
+    assert config.verify == ["typecheck"]
+    assert {name: spec.approval for name, spec in config.commands.items()} == {
+        "typecheck": "auto",
+        "frontend-tests": "ask",
+        "backend-tests": "ask",
+    }
+    assert config.commands["typecheck"].all_steps == [["npx", "tsc", "--noEmit"]]
     # The Python the project's packages are installed in, whatever PATH has first.
     assert config.commands["backend-tests"].all_steps[0][:2] == ["py", "-3.12"]
     tests = config.commands["backend-tests"].params["tests"].pattern

@@ -12,9 +12,8 @@
 
 path = "C:/projects/investments/portfolio"
 
-# Nothing runs automatically after an approved change until the user chooses
-# which checks should (see `verify` in src/nexus/commands.py).
-verify = []
+# Run in order, without asking, after every approved engineer batch.
+verify = ["typecheck"]
 
 [commands.typecheck]
 description = """Type-check the desktop app's TypeScript with `tsc --noEmit` (about 10 \
@@ -23,7 +22,7 @@ it runs no tests and builds nothing."""
 run = ["npx", "tsc", "--noEmit"]
 cwd = "apps/desktop"
 timeout = 300
-approval = "ask"
+approval = "auto"  # the user's choice; it only checks: git reports no file changed after it
 
 [commands.frontend-tests]
 description = """Run the desktop app's unit tests with Vitest (46 test files under \
