@@ -392,6 +392,47 @@ filter = { pattern = "[A-Za-z_][A-Za-z0-9_.]*", description = "..." }
   A results file that lists failed tests means FAILED too, whatever the exit
   code says (a wrapper script can lose the test runner's code).
 
+## Producer (Claude Code)
+
+nexus's agents have no git, no GitHub, no browser and no network. A Claude
+Code session started in this repository can do that surrounding work for one
+run, as its producer:
+
+```
+/nexus-request <what to do and in which project>
+```
+
+The skill (`.claude/skills/nexus-request/SKILL.md`) has the session:
+
+- find the project's file in `projects/`, read the project's git state, the
+  issue, the spec and the logs, and run the project's `auto` checks to see
+  where it stands;
+- write the request text, with what nexus can't look up itself, and say which
+  part of the work is nexus's, the producer's and yours;
+- show you the request, the full command (flags inside their limits), a thread
+  name, an expected cost and any branch it would create, and wait for your go;
+- start the run in the background; at a pause show you the diff and nexus's
+  review with its own reading beside it, and pass on your approve or reject;
+- afterwards check the result itself, do its agreed part (screenshots, for
+  example), and commit, push or open a pull request only when you ask;
+- ask whether the run did what you wanted, and append your answer to
+  `runs/verdicts.jsonl`.
+
+What it never does: change the project's code itself, approve a batch or a
+command on its own, start or continue a run without your go, or change nexus.
+Only you can start the skill; the session can't start it by itself.
+
+`.claude/settings.json` makes Claude Code ask you before every
+`python -m nexus` and `python -m nexus.resume` command, `--show` and `--help`
+included: a rule can't tell a free command from a paid one when they differ
+by one flag. Claude Code's docs say such rules match the command's text and
+are not a security boundary. The guard that holds is nexus's own pause:
+nothing is written without an approve decision.
+
+nexus works the same without the producer. Every command above is one you can
+type yourself. The session needs access to the project's folder (`/add-dir`)
+when that is outside this repository.
+
 ## Tracing
 
 Runs can be traced to a Langfuse that runs on this PC in Docker: every
@@ -470,6 +511,7 @@ src/nexus/
     ask.py        a single read-only Deep Agent
     smoke.py      the engine's own test pipeline: routing scenarios and failure drills
 projects/         per-project commands the tester may run (<name>.toml)
+.claude/          for Claude Code: the nexus-request producer skill, and rules that make it ask before nexus commands
 scripts/check.py  every check nexus must pass
 tests/
 research/         request-lifecycle.md (kept current), dated reports, the archived starting research
