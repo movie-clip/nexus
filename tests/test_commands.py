@@ -1,5 +1,6 @@
 """The tester's command layer: config, checking values, running, summarizing."""
 
+import logging
 import os
 import re
 import shutil
@@ -327,6 +328,99 @@ def test_other_programs_take_any_argument(shim_config, project, tmp_path):
 def test_no_config_means_no_commands(project, tmp_path):
     with pytest.raises(CommandError, match="no commands are configured"):
         commands.prepare(None, project, "tool", {}, tmp_path / "1-x")
+
+
+# --- other projects' files ------------------------------------------------------
+
+BAD_COMMAND = '[commands.x]\ndescription="d"\n'  # neither run nor steps
+
+# Files that can't say whose they are: one that isn't TOML, one without a
+# path, and four whose path is no folder's name.
+OWNERLESS = [
+    'path = "unclosed',
+    "verify = []\n",
+    "path = 3\n",
+    'path = ""\n',
+    'path = " "\n',
+    'path = "a\\u0000b"\n',
+]
+
+
+def write_file(projects_dir: Path, name: str, text: str) -> Path:
+    projects_dir.mkdir(exist_ok=True)
+    file = projects_dir / name
+    file.write_text(text)
+    return file
+
+
+def warnings_of(caplog) -> list[str]:
+    return [r.getMessage() for r in caplog.records if r.name == "nexus.commands"]
+
+
+def test_a_mistake_in_another_projects_file_is_skipped_with_a_warning(
+    tmp_path, project, config, caplog
+):
+    """Before, it stopped every project's run: the files were read in name
+    order, and the first bad one raised."""
+    other = tmp_path / "other"
+    other.mkdir()
+    text = f"path = {toml_str(other.as_posix())}\n{BAD_COMMAND}"
+    file = write_file(tmp_path / "projects", "a-other.toml", text)
+    with caplog.at_level(logging.WARNING, logger="nexus.commands"):
+        found = commands.find_config(project, tmp_path / "projects")
+        again = commands.find_config(project, tmp_path / "projects")
+    assert found is not None and "tool" in found.commands
+    assert again == found
+    (warning,) = warnings_of(caplog)  # once a process, not once a round
+    assert str(file) in warning
+    assert "exactly one of run or steps" in warning
+
+
+def test_a_mistake_in_another_projects_file_still_stops_that_project(tmp_path, project, config):
+    other = tmp_path / "other"
+    other.mkdir()
+    text = f"path = {toml_str(other.as_posix())}\n{BAD_COMMAND}"
+    write_file(tmp_path / "projects", "a-other.toml", text)
+    with pytest.raises(InputError, match="exactly one of run or steps"):
+        commands.find_config(other, tmp_path / "projects")
+
+
+@pytest.mark.parametrize("text", OWNERLESS)
+def test_a_file_that_cant_say_whose_it_is_is_skipped_when_another_is_this_projects(
+    tmp_path, project, config, caplog, text
+):
+    file = write_file(tmp_path / "projects", "a-broken.toml", text)
+    with caplog.at_level(logging.WARNING, logger="nexus.commands"):
+        found = commands.find_config(project, tmp_path / "projects")
+        commands.find_config(project, tmp_path / "projects")
+    assert found is not None and "tool" in found.commands
+    (warning,) = warnings_of(caplog)
+    assert str(file) in warning
+
+
+@pytest.mark.parametrize("text", OWNERLESS)
+def test_a_file_that_cant_say_whose_it_is_stops_a_project_no_other_file_is_for(
+    tmp_path, project, text
+):
+    """It may hold this project's commands. Going on without them would skip
+    the checks that run after every approved change, and say nothing."""
+    other = tmp_path / "other"
+    other.mkdir()
+    write_file(tmp_path / "projects", "other.toml", f"path = {toml_str(other.as_posix())}\n")
+    file = write_file(tmp_path / "projects", "broken.toml", text)
+    with pytest.raises(InputError, match="one may hold this project's commands") as raised:
+        commands.find_config(project, tmp_path / "projects")
+    assert str(file) in str(raised.value)
+
+
+def test_every_file_that_cant_say_whose_it_is_is_named(tmp_path, project):
+    files = [
+        write_file(tmp_path / "projects", f"broken{i}.toml", text)
+        for i, text in enumerate(OWNERLESS)
+    ]
+    with pytest.raises(InputError) as raised:
+        commands.find_config(project, tmp_path / "projects")
+    assert all(str(file) in str(raised.value) for file in files)
 
 
 # --- running --------------------------------------------------------------------

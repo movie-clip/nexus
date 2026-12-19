@@ -58,6 +58,14 @@ def test_orchestrator_sees_the_configured_commands(project, tmp_path):
     assert "mode (must match 'ok|fail', default 'ok')" in message
 
 
+def test_another_projects_broken_file_doesnt_stop_this_projects_run(project, tmp_path):
+    (tmp_path / "projects" / "a-broken.toml").write_text('path = "unclosed')
+    orch = ScriptedOrchestrator(decide("finish", answer="a"))
+    result = start(project, make_graph(tmp_path, orch))
+    assert result.status == "completed"
+    assert "<commands>\n- build: Fast compile check." in user_text(orch.calls[0][1])
+
+
 def test_auto_command_runs_without_asking_and_reports_back(project, tmp_path):
     orch = ScriptedOrchestrator(
         decide("tester", command="build", args={"mode": "fail"}, reason="check the build"),

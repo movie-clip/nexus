@@ -70,11 +70,21 @@ by a demo; a live run backs it where a test can't reach the real API.
 | Each specialist carries only its role's skills, read-only and never part of a batch, and its prompt names only those | skills tests; paid A/B on impact, 2026-10-09 | post-F |
 | The engineer is told that one response's tool calls run at the same time, so it changes each file at most once per response | prompt test; traces of the two real runs of 2026-12-19 (impact and portfolio): no response changed a file twice | post-F |
 | `nexus.resume` finds the run's pipeline from any folder | `test_resume_finds_the_pipeline_from_any_folder` | post-F |
+| A mistake in one project's file in `projects/` stops only that project's runs: a run on another project logs it once and goes on. A file that can't say whose it is (not TOML, or a `path` that names no folder) stops a run only when no other file names the project, and then before the first model call | other projects' files tests (`tests/test_commands.py`); `test_another_projects_broken_file_doesnt_stop_this_projects_run` | 2026-12-19 |
 
 ## Open defects
 
-None known. List a defect here when one is found, and remove it when its fix
-and test land.
+List a defect here when one is found, and remove it when its fix and test
+land. Found in the review of 2026-12-18, fixes planned in this order:
+
+- An approved batch that can't be applied, because a file changed on disk
+  after staging, is thrown away: the next engineer round starts from nothing.
+- The `ask` pipeline doesn't record the commit the project is at.
+- What a failed step spent is not in the run's cost, so the request's budget
+  doesn't count it.
+- Only `.env` and `.env.*` count as secrets files (not `.envrc` or key files),
+  a project can't name files of its own that agents must not read, and a hard
+  link to a secrets file under another name reads as an ordinary file.
 
 ## Slice F: the first real task (done)
 

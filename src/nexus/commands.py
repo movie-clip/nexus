@@ -3,6 +3,8 @@
 Each project's commands live in nexus, not in the project:
 ``projects/<name>.toml`` holds the project's ``path`` and its ``[commands.<name>]``
 tables. ``find_config`` picks the file whose ``path`` is the ``--project`` folder.
+A mistake in another project's file is logged and skipped; it stops only that
+project's runs.
 
     [commands.compile]
     description = "What it checks, how long it takes, when to use it."
@@ -45,6 +47,7 @@ carries a short summary.
 
 import contextlib
 import hashlib
+import logging
 import os
 import re
 import shlex
@@ -63,6 +66,8 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 
 from nexus.errors import InputError
 from nexus.run import NEXUS_ROOT, runs_db_path
+
+log = logging.getLogger("nexus.commands")
 
 PROJECTS_DIR = NEXUS_ROOT / "projects"
 BUILTINS = frozenset({"results_file"})
@@ -168,22 +173,86 @@ class ProjectConfig(BaseModel):
         return self
 
 
-def load_config(file: Path) -> ProjectConfig:
+def _read_toml(file: Path) -> dict:
     try:
         with open(file, "rb") as f:
-            return ProjectConfig.model_validate(tomllib.load(f))
-    except (tomllib.TOMLDecodeError, ValidationError) as exc:
+            return tomllib.load(f)
+    except tomllib.TOMLDecodeError as exc:
         raise InputError(f"{file}: {exc}") from exc
 
 
+def _checked(file: Path, data: dict) -> ProjectConfig:
+    try:
+        return ProjectConfig.model_validate(data)
+    except ValidationError as exc:
+        raise InputError(f"{file}: {exc}") from exc
+
+
+def load_config(file: Path) -> ProjectConfig:
+    return _checked(file, _read_toml(file))
+
+
+def _folder_of(data: dict) -> str | None:
+    """The project folder a config's ``path`` names, as ``find_config`` compares
+    it (case-insensitive on Windows); None if it names none."""
+    path = data.get("path")
+    if not isinstance(path, str) or not path.strip():
+        return None
+    try:
+        return os.path.normcase(Path(path).resolve())
+    except (OSError, ValueError):  # not a name a folder can have
+        return None
+
+
+_warned: set[str] = set()
+
+
+def _warn_once(problem: str) -> None:
+    """Log a skipped file's problem once a process: a run looks the config up every round."""
+    if problem not in _warned:
+        _warned.add(problem)
+        log.warning("skipped a file that isn't this project's: %s", problem)
+
+
 def find_config(project: str | Path, projects_dir: Path = PROJECTS_DIR) -> ProjectConfig | None:
-    """The config whose ``path`` is this project folder, or None."""
-    target = os.path.normcase(Path(project).resolve())  # case-insensitive on Windows
+    """The config whose ``path`` is this project folder, or None.
+
+    Only this project's file can stop the run (``InputError``). A mistake in
+    another project's file is logged and skipped. A file that can't say whose
+    it is (it isn't TOML, or its ``path`` names no folder) is skipped too when
+    another file is this project's; when none is, it stops the run, because it
+    may hold this project's commands, and going on without them would skip the
+    ``verify`` checks without a word.
+    """
+    target = os.path.normcase(Path(project).resolve())
+    found: ProjectConfig | None = None
+    ownerless: list[str] = []
     for file in sorted(Path(projects_dir).glob("*.toml")):
-        config = load_config(file)
-        if os.path.normcase(Path(config.path).resolve()) == target:
-            return config
-    return None
+        try:
+            data = _read_toml(file)
+        except InputError as exc:
+            ownerless.append(str(exc))
+            continue
+        folder = _folder_of(data)
+        if folder is None:
+            ownerless.append(f"{file}: its path names no folder")
+        elif folder != target:
+            try:
+                _checked(file, data)
+            except InputError as exc:
+                _warn_once(str(exc))
+        elif found is None:  # the first of two files for one project, as before
+            found = _checked(file, data)
+    if found is None and ownerless:
+        problems = "\n".join(ownerless)
+        raise InputError(
+            f"no file in {projects_dir} names this project, and nexus can't tell whose "
+            "these are, so one may hold this project's commands. Fix each, or move it "
+            f"out of that folder:\n{problems}"
+        )
+    for problem in ownerless:
+        _warn_once(problem)
+    return found
 
 
 def describe(config: ProjectConfig | None) -> str:

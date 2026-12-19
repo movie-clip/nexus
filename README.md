@@ -167,6 +167,12 @@ project): `projects/<name>.toml`, matched by its `path`. `projects/impact.toml`
 is the example: `compile` (`dotnet build`) and `unity-tests` (Unity in
 batchmode, only when a request asks for tests), both run without asking.
 
+A mistake in one project's file stops only that project's runs; a run on
+another project logs it once and goes on. A file that can't say whose it is
+(it isn't TOML, or its `path` names no folder) is skipped the same way when
+another file names the project. When none does, the run stops before its first
+model call and names the file, because it may hold that project's commands.
+
 The shape, with made-up commands (the real ones are in `projects/impact.toml`;
 the full format, including `steps` for several commands in a row, is in
 `src/nexus/commands.py`):
