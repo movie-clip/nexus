@@ -171,9 +171,9 @@ def test_bad_max_rounds_rejected(project, bad):
 
 
 def test_role_models():
-    # The user's choice during development: every role on Sonnet 5.5.
-    assert team.ORCHESTRATOR.model == "claude-sonnet-5-5"
-    assert all(team.role_spec(r).model == "claude-sonnet-5-5" for r in team.SPECIALISTS)
+    # The user's choice for real tasks (2026-12-19): every role on Opus 5.5.
+    assert team.ORCHESTRATOR.model == "claude-opus-5-5"
+    assert all(team.role_spec(r).model == "claude-opus-5-5" for r in team.SPECIALISTS)
     limits = {r: team.step_limit(team.role_spec(r)).max_calls for r in team.SPECIALISTS}
     assert limits == {"scout": 30, "reviewer": 30, "engineer": 60}
     # The orchestrator's calls are bounded by MAX_DECISION_FIXES, not a step limit.
@@ -232,7 +232,7 @@ def test_an_orchestrator_reply_that_is_not_a_decision_fails_the_round(tmp_path):
 def test_orchestrator_sees_the_budget(project):
     orch = ScriptedOrchestrator(decide("finish", answer="a"))
     run_team(project, orch, {})
-    assert "<budget>spent $0.00 of $2.00; $2.00 left</budget>" in user_text(orch.calls[0][1])
+    assert "<budget>spent $0.00 of $5.00; $5.00 left</budget>" in user_text(orch.calls[0][1])
 
 
 def test_spent_budget_offers_only_finish(project):

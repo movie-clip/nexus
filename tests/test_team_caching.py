@@ -109,7 +109,7 @@ def test_the_message_still_reads_as_one_text(project):
     orch = ScriptedOrchestrator(decide("scout", brief="B"), decide("finish", answer="done"))
     run_team(project, orch, {"scout": [scripted(final("R"))]})
     first, second = (user_text(messages) for _, messages in orch.calls)
-    limits = "<rounds_left>{}</rounds_left>\n\n<budget>spent $0.00 of $2.00; $2.00 left</budget>"
+    limits = "<rounds_left>{}</rounds_left>\n\n<budget>spent $0.00 of $5.00; $5.00 left</budget>"
     assert first.startswith(f"<request>\n{REQUEST}\n</request>\n\n<commands>\n")
     assert first.endswith("\n</commands>\n\n<reports>none yet</reports>\n\n" + limits.format(6))
     assert second.endswith(

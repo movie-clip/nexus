@@ -20,10 +20,10 @@ from langchain_core.outputs import LLMResult
 
 log = logging.getLogger("nexus.models")
 
-# Every role uses this while nexus is being developed, to keep costs down
-# (the user's choice, 2026-10-07). Per-role models get tuned once nexus is done:
-# each role names its model in pipelines/team.py.
-DEFAULT_MODEL = "claude-sonnet-5-5"
+# Every role uses this (the user's choice, 2026-12-19, for real tasks: quality
+# over cost; Sonnet 5.5 before that, to keep development cheap). Per-role models
+# wait for evals: each role names its model in pipelines/team.py.
+DEFAULT_MODEL = "claude-opus-5-5"
 
 
 @dataclass(frozen=True)

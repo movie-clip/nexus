@@ -118,11 +118,11 @@ from nexus.state import BaseState
 log = logging.getLogger("nexus.team")
 
 DEFAULT_MAX_ROUNDS = 6
-# US dollars one request may spend (the user's choice, 2026-10-07; a follow-up
-# is a new request, 2026-10-08). Checked before each round, so a request can go
-# over by at most the round that crossed it, which its specialist's step limit
-# bounds.
-DEFAULT_BUDGET_USD = 2.0
+# US dollars one request may spend (the user's choice: $2 on 2026-10-07, $5 on
+# 2026-12-19 with the move to Opus 5.5; a follow-up is a new request,
+# 2026-10-08). Checked before each round, so a request can go over by at most
+# the round that crossed it, which its specialist's step limit bounds.
+DEFAULT_BUDGET_USD = 5.0
 
 
 @dataclass(frozen=True)

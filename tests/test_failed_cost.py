@@ -113,7 +113,7 @@ def test_the_budget_counts_a_failed_attempt(project):
     assert result.status == "completed"
     assert result.state["cost_usd"] == pytest.approx(0.20)  # both attempts
     assert result.spent_usd == pytest.approx(0.10)  # the second attempt alone
-    assert "<budget>spent $0.20 of $2.00; $1.80 left</budget>" in user_text(orch.calls[1][1])
+    assert "<budget>spent $0.20 of $5.00; $4.80 left</budget>" in user_text(orch.calls[1][1])
     assert [r["report"] for r in result.state["reports"]] == ["It is a class."]  # one scout round
 
 
@@ -152,7 +152,7 @@ def test_a_follow_up_request_starts_its_budget_after_the_failed_attempt(project)
     result = resume_pipeline("t", None, open_runs_db(), graph=graph, message="Thanks.")
 
     assert result.state["cost_usd"] == pytest.approx(0.20)
-    assert "<budget>spent $0.00 of $2.00" in user_text(orch.calls[2][1])
+    assert "<budget>spent $0.00 of $5.00" in user_text(orch.calls[2][1])
 
 
 # --- the orchestrator's own step ---------------------------------------------------
