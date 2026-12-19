@@ -68,7 +68,7 @@ Each round is one orchestrator decision and one step.
   note when the agent hit its step limit, or when its last reply was cut off
   at the output limit, declined by a safety classifier, or empty.
 
-### Engineer (`engineer` in `team.build`) -> review -> approve -> apply -> verify
+### Engineer (`engineer` in `team.build`) -> review (-> fix -> review) -> approve -> apply -> verify
 
 - Same kind of Deep Agent, but its backend is `StagedBackend`: edits go to a
   temporary staging folder, never the project. It uses the same path rule,
@@ -89,6 +89,12 @@ Each round is one orchestrator decision and one step.
   happens when the request's budget is spent, when a file of the batch changed
   on disk after staging, or when the reply carried no verdict; `review` then
   says why.
+- On `fix`, the `fix` step runs the engineer once more: its batch is staged
+  again and the findings are added to its brief (`team.review_fix_note`). Its
+  report has role `fix` and uses no round. The fixed batch goes through
+  `review` again; that second review never leads to another fix. There is no
+  fix round when the request's budget is spent after the review. A fix that
+  leaves no changes goes back to the orchestrator without a pause.
 - Then `approve` calls `interrupt()` with the review and one unified diff:
   the process exits 4. `nexus.resume --decision approve|reject` re-enters
   `approve`. On approve, `apply` writes the whole batch, or none of it when
@@ -124,7 +130,8 @@ budget.
 | orchestrator | 1 per round (+ up to 2 fixes) | route + brief / command / final answer | yes: JSON schema (structured output) |
 | scout, reviewer | up to 30 per dispatch | free-text report | no |
 | engineer | up to 60 per dispatch | staged files + free-text report | files yes (backend), report no |
-| review of a batch | up to 30 per batch | verdict + findings | yes: JSON schema (structured output) |
+| review of a batch | up to 30 per review, at most 2 reviews a batch | verdict + findings | yes: JSON schema (structured output) |
+| fix round | up to 60, at most once a batch | staged files + free-text report | files yes (backend), report no |
 | tester, verify, approve, apply | 0 | plain code | n/a |
 
 From the trace analysis of 2026-10-10 (thread `team-20261008T002607`): the

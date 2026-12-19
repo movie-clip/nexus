@@ -115,7 +115,12 @@ def test_a_batch_is_reviewed_before_the_user_is_asked(project):
     assert asked["summary"] == "Raised Speed to 12 in Jump.cs.\n\nStaged files: /Jump.cs"
     assert "+    float Speed = 12f;" in asked["diff"]
     assert [r["role"] for r in result.state["reports"]] == ["engineer", "review"]
-    assert result.state["review"] == {"verdict": "ok", "findings": NO_PROBLEMS}
+    assert result.state["review"] == {
+        "verdict": "ok",
+        "findings": NO_PROBLEMS,
+        "fixed": False,
+        "fix": False,
+    }
     assert (project / "Jump.cs").read_bytes() == ORIGINAL.encode()  # nothing written yet
 
 
@@ -243,13 +248,7 @@ def test_the_reviewer_cannot_open_secrets_or_private_files(tmp_path, project):
     assert "/Jump.cs" in listing and ".env" not in listing and "statement" not in listing
 
 
-def test_a_review_that_finds_problems_is_shown_with_the_diff(project):
-    _, graph = one_change(reviewing("fix", PROBLEM))
-    result = start(project, graph)
-
-    assert result.status == "waiting"
-    assert result.waiting_for["review"] == f"The review found problems.\n\n{PROBLEM}"
-    assert result.state["review"] == {"verdict": "fix", "findings": PROBLEM}
+# A review that finds problems: tests/test_team_fix.py.
 
 
 # --- a batch that could not be reviewed ------------------------------------------
@@ -276,6 +275,8 @@ def test_a_review_without_a_verdict_is_reported_as_no_review(project, reply, why
     assert result.state["review"] == {
         "verdict": "",
         "findings": f"the review ended without a verdict. {why}",
+        "fixed": False,
+        "fix": False,
     }
     assert result.state["reports"][-1] == {
         "role": "review",
@@ -321,11 +322,12 @@ def test_a_review_stopped_at_its_step_limit_is_no_review(project, monkeypatch):
 def test_a_verdict_written_on_the_last_allowed_step_stands_and_says_so(project, monkeypatch):
     monkeypatch.setattr(team, "REVIEW", dataclasses.replace(team.REVIEW, max_model_calls=2))
     read = ("read_file", {"file_path": "/Jump.cs"})
-    _, graph = one_change(scripted(calls(read), review_reply("fix", PROBLEM)))
+    _, graph = one_change(scripted(calls(read), review_reply("ok", NO_PROBLEMS)))
     result = start(project, graph)
 
     note = "(Stopped at the step limit of 2 model calls; this report may be incomplete.)"
-    assert result.state["review"] == {"verdict": "fix", "findings": f"{PROBLEM}\n\n{note}"}
+    assert result.state["review"]["verdict"] == "ok"
+    assert result.state["review"]["findings"] == f"{NO_PROBLEMS}\n\n{note}"
 
 
 def test_a_batch_is_not_reviewed_once_the_budget_is_spent(project):
@@ -406,7 +408,7 @@ def test_each_batch_gets_its_own_review(project):
         final("Now 14."),
     )
     graph = make_graph(
-        orch, [engineer_that_edits(), second], [reviewing("fix", PROBLEM), reviewing("ok", "14f.")]
+        orch, [engineer_that_edits(), second], [reviewing("ok", "12f."), reviewing("ok", "14f.")]
     )
     start(project, graph)
     result = resume_pipeline(
@@ -450,7 +452,7 @@ def test_the_verdict_is_the_models_structured_output_beside_the_four_read_tools(
     _, graph = one_change(reviewer)
     result = start(project, graph)
 
-    assert result.state["review"] == verdict
+    assert result.state["review"] == {**verdict, "fixed": False, "fix": False}
     (request,) = sent
     assert [tool["name"] for tool in request["tools"]] == ["ls", "read_file", "glob", "grep"]
     asked = request["output_config"]["format"]
@@ -464,7 +466,7 @@ def test_the_verdict_is_the_models_structured_output_beside_the_four_read_tools(
 
 
 def test_the_pause_prints_the_review_between_the_summary_and_the_question(project, capsys):
-    _, graph = one_change(reviewing("fix", PROBLEM))
+    _, graph = one_change(reviewing("ok", NO_PROBLEMS))
     result = start(project, graph)
     capsys.readouterr()
 
@@ -472,7 +474,7 @@ def test_the_pause_prints_the_review_between_the_summary_and_the_question(projec
     out = capsys.readouterr().out
     assert out.startswith(
         "Raised Speed to 12 in Jump.cs.\n\nStaged files: /Jump.cs\n\n"
-        f"The review found problems.\n\n{PROBLEM}\n\n"
+        f"The review found no problems.\n\n{NO_PROBLEMS}\n\n"
         "Apply these changes to the project?\n\n--- a/Jump.cs\n"
     )
 

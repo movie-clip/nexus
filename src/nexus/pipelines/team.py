@@ -1,17 +1,21 @@
 """Answer an engineering request with an orchestrator and specialist roles.
 
-    START -> begin -> orchestrator
-             orchestrator -+- scout ------------------------------------------------------+
-               ^           +- reviewer ---------------------------------------------------+
-               |           +- engineer -+- (no changes) ----------------------------------+
-               |           |            +- review -> approve -> apply -+- (no write) -----+
-               |           |                                           +- verify ---------+
-               |           +- tester ---+- (bad command) ---------------------------------+
-               |           |            +- approve_command -+- (rejected) ----------------+
-               |           |            |                   +- run_command ---------------+
-               |           |            +- (auto) -> run_command -------------------------+
-               +-----------+-------------------------- reports back <---------------------+
-                           +- finish -> END
+    START -> begin -> orchestrator, then round after round:
+
+    orchestrator -+- scout ---------------------------------------------------------------------+
+      ^           +- reviewer ------------------------------------------------------------------+
+      |           +- engineer -+- (no changes) -------------------------------------------------+
+      |           |            +- review [-> fix -> review] -> approve -> apply -+- (no write) -+
+      |           |                                                              +- verify -----+
+      |           +- tester ---+- (bad command) ------------------------------------------------+
+      |           |            +- approve_command -+- (rejected) -------------------------------+
+      |           |            |                   +- run_command ------------------------------+
+      |           |            +- (auto) -> run_command ----------------------------------------+
+      +-----------+------------------------------ reports back <--------------------------------+
+                  +- finish -> END
+
+    [-> fix -> review]: once, when the review's verdict is "fix"; a fix that leaves
+    no changes reports back instead.
 
 Each round the orchestrator (one structured Claude call, no file access) reads
 the request and every report so far and picks the next step: send a
@@ -41,7 +45,11 @@ not seen the engineer's report ends with a verdict, "ok" or "fix", with its
 findings. It reports as "review" and doesn't use up a round; a batch is not
 reviewed when the request's budget is spent, when the project's files changed
 since staging, or when the review ends without a verdict, and the user is told
-which. Then the run
+which. On "fix", ``fix`` runs the engineer once more, on its batch staged again
+and with the findings (a report from "fix", no round either), and the fixed
+batch is reviewed again; whatever that second review says, there is no second
+fix round, and no fix round at all once the request's budget is spent. This is
+Anthropic's evaluator-optimizer loop, with a fixed bound. Then the run
 pauses at ``approve`` and shows the whole batch as one diff, with the review. The user approves
 (``apply`` writes it to the project, or none of it if a file changed on disk since) or
 rejects with a note; either way the outcome goes back to the orchestrator as a
@@ -140,8 +148,9 @@ engineer), so don't send the reviewer over the same change again unless its \
 - engineer: changes the project. Use it only when the request asks for a \
 change. Its edits are staged as one batch. Before the user sees it, the batch \
 is checked against the request and your brief by a reviewer who has not seen \
-the engineer's reasoning; the result is a report from "review", and the user \
-reads it beside the batch. The user \
+the engineer's reasoning; the result is a report from "review". If it found \
+problems, the engineer fixes its batch once (a report from "fix") and the \
+batch is reviewed again. The user reads the last review beside the batch. The user \
 approves (it is applied to the project) or rejects it with a note. You then \
 get the outcome as a report from "user". The engineer cannot run builds or tests.
 - tester: runs one of the project's commands listed under <commands> (builds, \
@@ -174,8 +183,9 @@ commands again. If no "verify" report came, check the change with the \
 tester's fastest build command when one exists. If a check fails because of \
 the change, send the engineer a brief with the exact errors; if it fails for \
 another reason (environment, time limit, unrelated failures), don't loop: \
-report it in the answer. If the "review" report found problems and the user \
-approved the batch anyway, or the batch was not reviewed, say so in the answer.
+report it in the answer. If the last "review" report still found problems \
+and the user approved the batch anyway, or the batch was not reviewed, say so \
+in the answer.
 - Tests are written and run only when the request asks for them: then the \
 engineer writes them (say so in its brief) and the tester runs the narrowest \
 tests that cover the change. Don't run commands for a request that changes \
@@ -343,8 +353,9 @@ shows it.
 
 Your reply is the verdict. `verdict` is "fix" if you found at least one such \
 problem, otherwise "ok". `findings`, for "fix": each problem, with its file, \
-the code quoted, why it is wrong and what would be right. For "ok": what you \
-checked, in a sentence or two. The user reads your findings beside the diff.
+the code quoted, why it is wrong and what would be right; the engineer is \
+sent this text to fix its change, so it must stand on its own. For "ok": what \
+you checked, in a sentence or two. The user reads your findings beside the diff.
 
 Quote code instead of citing line numbers in a changed file: `grep` numbers \
 its lines as they are before the change.
@@ -397,7 +408,8 @@ class FinalDecision(BaseModel):
 
 class Report(TypedDict):
     # A specialist; "user" for an approval outcome; "review" for the review of
-    # a staged batch; "verify" for a command run after an approved change.
+    # a staged batch and "fix" for the engineer's fix round after it; "verify"
+    # for a command run after an approved change.
     role: str
     brief: str
     report: str
@@ -444,8 +456,10 @@ class TeamState(BaseState, total=False):
     follow_up: str  # set by the input, moved into request by next_turn
     brief: str
     pending: list[ChangeDict]  # the engineer's staged batch, awaiting approval
-    # The review of the pending batch: {"verdict": "ok" | "fix", "findings": str},
-    # or, for a batch that was not reviewed, {"verdict": "", "findings": why}.
+    # The review of the pending batch: {"verdict": "ok" | "fix", "findings": str,
+    # "fixed": bool, "fix": bool}. For a batch that was not reviewed, "verdict"
+    # is "" and "findings" says why. "fixed": the batch has had its fix round;
+    # "fix": a fix round follows this review.
     review: dict
     # The last batch the user decided on that wasn't applied: rejected, or
     # approved when a file had changed on disk. With their note:
@@ -488,9 +502,9 @@ def turn_start(state: TeamState) -> tuple[int, float]:
 
 def rounds_used(state: TeamState) -> int:
     """Dispatches the orchestrator chose for the current request; approval
-    outcomes, reviews of a batch and verify runs don't count."""
+    outcomes, reviews of a batch, their fix rounds and verify runs don't count."""
     reports = state.get("reports", [])[turn_start(state)[0] :]
-    return sum(1 for r in reports if r["role"] not in ("user", "review", "verify"))
+    return sum(1 for r in reports if r["role"] not in ("user", "review", "fix", "verify"))
 
 
 @dataclass(frozen=True)
@@ -629,17 +643,64 @@ def review_message(state: TeamState, batch: list[ChangeDict]) -> str:
     )
 
 
-def not_reviewed(why: str) -> dict:
-    """``TeamState.review`` for a batch that was not reviewed."""
-    return {"verdict": "", "findings": why}
-
-
 def review_text(review: dict) -> str:
     """A batch's review (``TeamState.review``) as the user and the orchestrator read it."""
-    if not review["verdict"]:
-        return f"The batch was not reviewed: {review['findings']}"
-    found = "problems" if review["verdict"] == "fix" else "no problems"
-    return f"The review found {found}.\n\n{review['findings']}"
+    verdict, findings = review["verdict"], review["findings"]
+    if review["fixed"]:
+        start = "The first review found problems and the engineer fixed its batch"
+        if not verdict:
+            return f"{start}, but the fixed batch was not reviewed: {findings}"
+        if verdict == "ok":
+            return f"{start}; the second review found no problems.\n\n{findings}"
+        return (
+            f"{start}; the second review still found problems. A batch gets one fix round, "
+            f"so this is as it stands.\n\n{findings}"
+        )
+    if not verdict:
+        return f"The batch was not reviewed: {findings}"
+    if verdict == "ok":
+        return f"The review found no problems.\n\n{findings}"
+    if review["fix"]:
+        return (
+            "The review found problems; the engineer is sent to fix its batch before the user "
+            f"is asked.\n\n{findings}"
+        )
+    return (
+        "The review found problems. They are not fixed: the request's budget is spent."
+        f"\n\n{findings}"
+    )
+
+
+def review_fix_note(findings: str, staged: list[str], skipped: list[str]) -> str:
+    """What the engineer is told, after its brief, when the review of its batch
+    found problems and it is sent to fix them, its batch staged again.
+
+    It is asked to check each finding before acting on it: a reviewer asked
+    for problems tends to find some (see ``REVIEW``), and a fix for a mistaken
+    finding makes the batch worse.
+    """
+    again = (
+        f"Your batch is staged again: {', '.join(staged)}. `read_file` shows your versions. "
+        if staged
+        else ""
+    )
+    lines = [
+        "You staged a batch for this brief. Before the user sees it, a reviewer who has not "
+        "seen your reasoning checked it against the brief, and found problems:",
+        "",
+        findings,
+        "",
+        f"{again}Check each finding in the code first. Fix what is wrong and leave the rest "
+        "of your batch as it is; if a finding is mistaken, change nothing for it and say why "
+        "in your report. Then report on the whole batch as it now stands, as you would for a "
+        "new one, and say what you changed for the review.",
+    ]
+    if skipped:
+        lines.append(
+            f"Not staged again, because the project's file changed since: {', '.join(skipped)}. "
+            "Read each as it is now and make your change to it again."
+        )
+    return "\n".join(["<review>", *lines, "</review>"])
 
 
 def unified_diff(batch: list[ChangeDict]) -> str:
@@ -767,7 +828,19 @@ def build(
 
         return node
 
-    def engineer(state: TeamState) -> dict:
+    def engineer_run(
+        state: TeamState,
+        earlier: list[ChangeDict],
+        note: Callable[[list[str], list[str]], str],
+    ) -> tuple[str, list[ChangeDict], float]:
+        """Run the engineer on the state's brief; return its report, the batch
+        it staged, and the cost.
+
+        With an ``earlier`` batch of its own, the engineer starts from that
+        batch, staged again, instead of making it anew, and ``note`` (given
+        the paths staged again and those that couldn't be) is added to its
+        brief.
+        """
         with (
             tempfile.TemporaryDirectory(prefix="nexus-staging-") as staging,
             skill_shelf(ENGINEER.skills) as skills,
@@ -783,19 +856,24 @@ def build(
                 commands.private_of(state["project"], projects_dir),
             )
             message = state["brief"]
-            unapplied = state.get("unapplied")
-            if unapplied:
-                # The engineer starts from its earlier batch instead of making it anew.
-                staged, skipped = backend.restage([Change(**c) for c in unapplied["batch"]])
-                message += "\n\n" + earlier_batch_note(unapplied, staged, skipped)
+            if earlier:
+                staged, skipped = backend.restage([Change(**c) for c in earlier])
+                message += "\n\n" + note(staged, skipped)
             text, cost = run_agent(agent, message, limit)
-            batch = [asdict(change) for change in backend.changes()]
+            batch: list[ChangeDict] = [
+                {"path": c.path, "before": c.before, "after": c.after} for c in backend.changes()
+            ]
         files = ", ".join(c["path"] for c in batch) or "none"
-        report: Report = {
-            "role": "engineer",
-            "brief": state["brief"],
-            "report": f"{text}\n\nStaged files: {files}",
-        }
+        return f"{text}\n\nStaged files: {files}", batch, cost
+
+    def engineer(state: TeamState) -> dict:
+        unapplied = state.get("unapplied") or {}
+        text, batch, cost = engineer_run(
+            state,
+            unapplied.get("batch", []),
+            lambda staged, skipped: earlier_batch_note(unapplied, staged, skipped),
+        )
+        report: Report = {"role": "engineer", "brief": state["brief"], "report": text}
         return {
             "reports": [report],
             "pending": batch,
@@ -804,12 +882,30 @@ def build(
             "cost_usd": cost,
         }
 
+    def fix(state: TeamState) -> dict:
+        """The engineer once more, on its batch, with what the review found."""
+        findings = state["review"]["findings"]
+        text, batch, cost = engineer_run(
+            state,
+            state["pending"],
+            lambda staged, skipped: review_fix_note(findings, staged, skipped),
+        )
+        report: Report = {"role": "fix", "brief": findings, "report": text}
+        return {
+            "reports": [report],
+            "pending": batch,
+            "review": {**state["review"], "fixed": True, "fix": False},
+            "cost_usd": cost,
+        }
+
     def review(state: TeamState) -> dict:
         """Check the engineer's staged batch before the user is asked about it."""
         batch = state["pending"]
-        cost = 0.0
-        if Limits.of(state).money_left <= 0:
-            outcome = not_reviewed("the request's budget is spent.")
+        fixed = bool(state.get("review", {}).get("fixed"))  # the batch has had its fix round
+        limits = Limits.of(state)
+        verdict, cost = "", 0.0
+        if limits.money_left <= 0:
+            findings = "the request's budget is spent."
         else:
             private = commands.private_of(state["project"], projects_dir)
             limit = step_limit(REVIEW)
@@ -826,22 +922,23 @@ def build(
                 )
                 if changed:
                     # What the agent would read is no longer the batch.
-                    outcome = not_reviewed(
+                    findings = (
                         "these files changed in the project after the batch was staged: "
                         f"{', '.join(changed)}."
                     )
                 else:
-                    verdict, notes, cost = run_for_verdict(
+                    result, notes, cost = run_for_verdict(
                         agent, review_message(state, batch), limit
                     )
-                    if isinstance(verdict, Review):
-                        findings = "\n\n".join(filter(None, [verdict.findings.strip(), notes]))
-                        outcome = {"verdict": verdict.verdict, "findings": findings}
+                    if isinstance(result, Review):
+                        verdict = result.verdict
+                        findings = "\n\n".join(filter(None, [result.findings.strip(), notes]))
                     else:
-                        outcome = not_reviewed(
-                            f"the review ended without a verdict. {notes}".strip()
-                        )
-        log.info("review verdict=%s", outcome["verdict"] or "none")
+                        findings = f"the review ended without a verdict. {notes}".strip()
+        # One fix round a batch, and none the request's budget can't pay for.
+        fix_next = verdict == "fix" and not fixed and limits.money_left - cost > 0
+        outcome = {"verdict": verdict, "findings": findings, "fixed": fixed, "fix": fix_next}
+        log.info("review verdict=%s fix=%s", verdict or "none", fix_next)
         report: Report = {"role": "review", "brief": REVIEW_BRIEF, "report": review_text(outcome)}
         return {"reports": [report], "review": outcome, "cost_usd": cost}
 
@@ -849,7 +946,11 @@ def build(
         # Nothing but the question happens here: on resume LangGraph re-runs
         # this node from the top, and interrupt() returns the user's decision.
         batch = state["pending"]
-        engineer_report = next(r for r in reversed(state["reports"]) if r["role"] == "engineer")
+        # The engineer's own account of the batch as it stands: after a fix
+        # round, the fix's report covers the whole batch (review_fix_note).
+        engineer_report = next(
+            r for r in reversed(state["reports"]) if r["role"] in ("engineer", "fix")
+        )
         question = {
             "question": "Apply these changes to the project?",
             "summary": engineer_report["report"],
@@ -996,7 +1097,17 @@ def build(
         lambda state: "review" if state.get("pending") else "orchestrator",
         ["review", "orchestrator"],
     )
-    graph.add_edge("review", "approve")
+    graph.add_node("fix", fix)
+    graph.add_conditional_edges(
+        "review",
+        lambda state: "fix" if state["review"]["fix"] else "approve",
+        ["fix", "approve"],
+    )
+    graph.add_conditional_edges(
+        "fix",
+        lambda state: "review" if state.get("pending") else "orchestrator",
+        ["review", "orchestrator"],
+    )
     graph.add_edge("approve", "apply")
     graph.add_conditional_edges(
         "apply",

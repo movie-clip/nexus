@@ -31,7 +31,7 @@ By default a **team** answers (`pipelines/team.py`):
 ```
 request -> orchestrator -+- scout ---------------------------------------------+
               ^          +- reviewer ------------------------------------------+
-              |          +- engineer -> review -> (pause: you approve) -> verify +-> report back
+              |          +- engineer -> review (-> fix -> review) -> (pause: you approve) -> verify +-> report back
               |          +- tester -> (pause unless "auto") -> run ------------+
               +----------+- finish -> answer
 ```
@@ -56,16 +56,20 @@ request -> orchestrator -+- scout ---------------------------------------------+
   diff, but not the engineer's own account of the change. It reports only what
   makes the change wrong (it doesn't do what was asked, it breaks something
   that works today, it can't compile), not style, and ends with a verdict:
-  ok, or fix with its findings. The review is a fixed step, not the
-  orchestrator's choice; it costs model calls, which count toward the budget,
-  but no round. A batch goes unreviewed, and you are told so, when the
-  request's budget is already spent, when one of its files changed on disk
-  after staging, or when the review ended without a verdict (cut off,
-  declined, out of steps).
+  ok, or fix with its findings. On fix, the engineer gets **one fix round**:
+  it starts from its batch, staged again, with the findings, is told to check
+  each finding before acting on it, and the fixed batch is reviewed again.
+  Whatever that second review says, you are asked next; a batch never gets a
+  second fix round, and gets none once the request's budget is spent. The
+  review and the fix round are fixed steps, not the orchestrator's choice;
+  they cost model calls, which count toward the budget, but no round. A batch
+  goes unreviewed, and you are told so, when the request's budget is already
+  spent, when one of its files changed on disk after staging, or when the
+  review ended without a verdict (cut off, declined, out of steps).
 
   Then the run **pauses** (exit code 4) and prints the engineer's summary, the
-  review, and the whole batch as one diff. Nothing is written until you
-  decide:
+  last review (it says whether a fix round happened), and the whole batch as
+  one diff. Nothing is written until you decide:
 
   ```sh
   uv run python -m nexus.resume --thread <id> --decision approve
