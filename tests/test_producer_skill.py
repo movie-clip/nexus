@@ -123,6 +123,30 @@ def test_the_rules_that_keep_the_producer_out_of_nexuss_job_are_there():
         assert rule.startswith(start)
 
 
+def section(body: str, title: str) -> str:
+    return body.split(f"## {title}\n", 1)[1].split("\n## ", 1)[0]
+
+
+def test_what_the_first_real_run_showed_is_in_the_skill():
+    """The trial run of 2026-12-19 (thread impact-editmode-tests-1219): the
+    producer printed a program's command line, which held a token; it checked
+    again, unasked, that the user had done their part before it started the
+    run; and it closed a gap nexus left by opening a results file under
+    runs/logs, which nexus's agents can't reach."""
+    _, body = skill()
+    (secrets,) = [
+        line for line in section(body, "Rules that always hold").splitlines() if "secret" in line
+    ]
+    assert "by name and id only" in secrets and "command line" in secrets
+    assert "Check again" in section(body, "6. Run it").splitlines()[1]
+    (check,) = [
+        line
+        for line in section(body, "7. After the run").splitlines()
+        if line.startswith("- **Check the result yourself.**")
+    ]
+    assert "`runs/logs/`" in check
+
+
 def test_verdicts_go_to_a_file_git_ignores():
     _, body = skill()
     named = re.findall(r"`([^`]*verdicts\.jsonl)`", body)

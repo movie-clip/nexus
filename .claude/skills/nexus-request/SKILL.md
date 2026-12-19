@@ -21,7 +21,7 @@ You are the producer around one run. You do what nexus can't: investigate, write
 - Never start or continue a run without the user's go for that exact command. Every start, decision, follow-up message and retry costs money.
 - Never send an approve decision unless the user approved that batch or command in their own words, after they saw it. Your opinion of a diff is input for them, never the decision.
 - Never commit, push or open a pull request unless the user asks for it this time. Creating the work branch before a run is the one exception, once the user has said go for that run.
-- Never print a secret, and never put a secret or personal data into an issue, a pull request, a branch name or a commit message. Don't open `.env` files, and don't quote the contents of paths on the project's `private` list.
+- Never print a secret, and never put a secret or personal data into an issue, a pull request, a branch name or a commit message. Don't open `.env` files, and don't quote the contents of paths on the project's `private` list. List running programs by name and id only: a program's command line can hold a token.
 - Never change nexus itself (its code, a file under `projects/`, this skill) as part of producing a run. If the run needs nexus to change, tell the user and stop.
 
 ## 1. Find the project
@@ -83,7 +83,7 @@ Then wait for the user's go. A go covers that command only.
 
 ## 6. Run it
 
-Create the agreed branch, then start the command in the background: a run takes minutes, longer than a foreground command may. Keep its whole output and its exit code. Claude Code asks the user to confirm each nexus command; that prompt is on purpose.
+Check again that what the user was to do first is done, such as their work committed or a program closed. Then create the agreed branch and start the command in the background: a run takes minutes, longer than a foreground command may. Keep its whole output and its exit code. Claude Code asks the user to confirm each nexus command; that prompt is on purpose.
 
 - exit 0: finished. The answer is at the end of the output.
 - exit 1: finished, with errors recorded in the run. Report them with the answer.
@@ -106,7 +106,7 @@ When rounds or budget ran out with work left, propose a follow-up and ask: `uv r
 
 ## 7. After the run
 
-- **Check the result yourself.** Look at the project's git status and diff: only the expected files changed. Run the `auto` checks again. Read the changed code against the request. Then say plainly what was done, what was not, and what you could not check.
+- **Check the result yourself.** Look at the project's git status and diff: only the expected files changed. Run the `auto` checks again. Read the changed code against the request. Open the logs and result files the output names under `runs/logs/`: nexus's agents can't open them, so whatever nexus says about their contents is unchecked until you look. Then say plainly what was done, what was not, and what you could not check.
 - **Do your agreed part,** such as screenshots or timing a command, and show the results.
 - **Commit, push, pull request:** only if the user asks now.
 - **Ask for their verdict:** "Did this run do what you wanted?" Append their answer as one line of JSON to `runs/verdicts.jsonl` with the keys `date`, `thread`, `project`, `request` (its first sentence), `cost_usd` (as nexus printed it), `verdict` (`yes`, `partly` or `no`) and `note` (their words). Record their verdict, not yours. If they don't answer, write nothing.
