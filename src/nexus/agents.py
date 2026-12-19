@@ -11,6 +11,8 @@ from typing import Any
 from deepagents import FilesystemPermission, create_deep_agent
 from deepagents.backends import CompositeBackend, FilesystemBackend, StateBackend
 from deepagents.backends.protocol import BackendProtocol
+from deepagents.middleware import FilesystemMiddleware
+from deepagents.middleware.filesystem import FsToolName
 from langchain.agents.middleware import (
     AgentMiddleware,
     ModelCallLimitMiddleware,
@@ -28,7 +30,11 @@ from nexus.staging import StagedBackend
 
 log = logging.getLogger("nexus.agents")
 
-WRITE_TOOLS = frozenset({"write_file", "edit_file", "delete", "execute"})
+# Deep Agents' file tools, by agent. An agent gets only the ones listed, the
+# documented way: an allowlist on ``FilesystemMiddleware`` (``file_tools``).
+# ``execute``, the shell, is on neither list.
+READ_TOOLS: list[FsToolName] = ["ls", "read_file", "glob", "grep"]
+ENGINEER_TOOLS: list[FsToolName] = [*READ_TOOLS, "write_file", "edit_file", "delete"]
 # Deep Agents' built-in helper that starts a sub-subagent. nexus's orchestrator
 # already delegates; a hidden second layer would add cost that no step limit
 # counts (it doesn't inherit the agent's middleware).
@@ -95,7 +101,7 @@ def skill_options(skills: str | None) -> dict[str, Any]:
     return {"skills": [SKILLS_MOUNT]} if skills else {}
 
 
-# Enforced at the tool layer, so they hold even if a model calls a hidden tool.
+# A second layer under the tool lists: enforced inside the file tools.
 READ_ONLY_PERMISSIONS = [
     FilesystemPermission(operations=["write"], paths=["/**"], mode="deny"),
 ]
@@ -108,12 +114,26 @@ def no_reading(private: Private) -> list[FilesystemPermission]:
     return [FilesystemPermission(operations=["read"], paths=private.globs(), mode="deny")]
 
 
+def file_tools(
+    backend: BackendProtocol, names: list[FsToolName], permissions: list[FilesystemPermission]
+) -> AgentMiddleware[Any, Any, Any]:
+    """Deep Agents' file tools for one agent: only those named. Given to
+    ``create_deep_agent`` as middleware, it takes the place of the default
+    one, which has every file tool. A tool that isn't named does not exist in
+    the agent: a call to it gets LangGraph's "not a valid tool" error.
+
+    Deep Agents' docs say such a replacement must be given the backend and
+    the permission rules itself; 0.7.53 also hands it the agent's rules, and
+    refuses to build when the two differ. So nexus gives the same rules in
+    both places.
+    """
+    return FilesystemMiddleware(backend=backend, tools=names, permissions=permissions)
+
+
 class HideTools(AgentMiddleware):
     """Take some tools away from this agent: not offered, and refused if called.
 
-    Deep Agents' own switch (``HarnessProfile.excluded_tools``) is registered
-    per model for the whole process, which would also hide write tools from a
-    later agent that needs them.
+    For ``task`` only; file tools are chosen with ``file_tools``.
     """
 
     def __init__(self, names: frozenset[str]) -> None:
@@ -217,10 +237,10 @@ def read_only_agent(
 
     * the backend is ``ProjectFiles``: read-only, and it judges the real file
       a path means, so no spelling or link reaches outside the project;
-    * write tools are not offered, and every write is denied by permission
-      anyway;
+    * it has the four read tools only (``READ_TOOLS``), and every write is
+      denied by permission anyway;
     * it can't start sub-subagents (Deep Agents' ``task`` helper is taken away);
-    * there is no shell tool (Deep Agents only adds one for sandbox backends);
+    * there is no shell tool;
     * secrets files (``nexus.project_fs.is_secret``: ``.env``, key files) and
       the project's ``private`` files are unreadable, under any name that
       opens them, and no listing or search shows them;
@@ -230,12 +250,18 @@ def read_only_agent(
       failure it starts over.
     """
     private = private or Private()
+    backend = with_scratch(ProjectFiles(project, private), skills)
+    permissions = READ_ONLY_PERMISSIONS + no_reading(private)
     return create_deep_agent(
         model=model,
         system_prompt=system_prompt,
-        backend=with_scratch(ProjectFiles(project, private), skills),
-        permissions=READ_ONLY_PERMISSIONS + no_reading(private),
-        middleware=[HideTools(WRITE_TOOLS | {SUBAGENT_TOOL}), *limit.middleware()],
+        backend=backend,
+        permissions=permissions,
+        middleware=[
+            file_tools(backend, READ_TOOLS, permissions),
+            HideTools(frozenset({SUBAGENT_TOOL})),
+            *limit.middleware(),
+        ],
         memory=MEMORY_FILES,
         name=name,
         checkpointer=NO_SAVED_STEPS,
@@ -280,12 +306,18 @@ def staged_engineer(
     """
     private = private or Private()
     backend = StagedBackend(project, staging_dir, private)
+    files = with_scratch(backend, skills)
+    permissions = engineer_permissions(private)
     agent = create_deep_agent(
         model=model,
         system_prompt=system_prompt,
-        backend=with_scratch(backend, skills),
-        permissions=engineer_permissions(private),
-        middleware=[HideTools(frozenset({SUBAGENT_TOOL})), *limit.middleware()],
+        backend=files,
+        permissions=permissions,
+        middleware=[
+            file_tools(files, ENGINEER_TOOLS, permissions),
+            HideTools(frozenset({SUBAGENT_TOOL})),
+            *limit.middleware(),
+        ],
         memory=MEMORY_FILES,
         name="engineer",
         checkpointer=NO_SAVED_STEPS,

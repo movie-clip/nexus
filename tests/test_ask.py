@@ -50,29 +50,16 @@ def test_agent_reads_project_files(project):
     assert messages[-1].text == "2 meters"
 
 
-def test_write_tools_are_not_offered_and_no_shell_exists(project):
-    model = scripted(final("ok"))
-    run_agent(project, model)
-    offered = set(model.seen_tools[0])
-    assert {"ls", "read_file", "glob", "grep"} <= offered
-    assert not offered & {"write_file", "edit_file", "delete", "execute"}
-
-
-@pytest.mark.parametrize(
-    ("name", "args"),
-    [
-        ("write_file", {"file_path": "/new.txt", "content": "x"}),
-        ("task", {"description": "write /new.txt", "subagent_type": "general-purpose"}),
-    ],
-)
-def test_hidden_tools_are_refused_if_called(project, name, args):
-    messages = run_agent(project, scripted(tool_call(name, **args), final("tried")))
-    assert tool_results(messages)[0] == f"Error: the {name} tool is not available."
+def test_it_cannot_start_a_sub_agent(project):
+    """Which file tools it has: ``tests/test_agent_tools.py``."""
+    call = tool_call("task", description="write /new.txt", subagent_type="general-purpose")
+    messages = run_agent(project, scripted(call, final("tried")))
+    assert tool_results(messages)[0] == "Error: the task tool is not available."
     assert not (project / "new.txt").exists()
 
 
 def test_read_only_permissions_deny_writes_on_their_own(project):
-    """The second layer: without HideTools, the permission rule still denies."""
+    """The second layer: an agent that has the write tools is still denied."""
     from deepagents import create_deep_agent
     from deepagents.backends import FilesystemBackend
 

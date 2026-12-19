@@ -143,9 +143,11 @@ request -> orchestrator -+- scout -----------------------------------+
   records the project's commit the same way.
 
 The scout, the reviewer and `--pipeline ask` are **read-only**: they can list,
-read, glob and grep inside `--project` and nothing else. Write tools are not offered, writes are denied
-by permission rules anyway, paths outside the project are blocked, secrets
-files are unreadable, and there is no shell. For every agent the real file a
+read, glob and grep inside `--project` and nothing else. They have those four
+tools and no other file tool (Deep Agents' allowlist for its file tools; the
+engineer's list adds write, edit and delete), writes are denied by permission
+rules anyway, paths outside the project are blocked, secrets files are
+unreadable, and no agent has a shell. For every agent the real file a
 path means is what counts (`src/nexus/project_fs.py`): another spelling of
 `.env`, a drive path or a link out of the project is refused. The
 project's own `AGENTS.md` / `CLAUDE.md` are loaded when present.
