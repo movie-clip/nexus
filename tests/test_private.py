@@ -22,7 +22,7 @@ from nexus.pipelines import ask, team
 from nexus.project_fs import PathRefused, Private, ProjectFiles
 from nexus.run import open_runs_db, resume_pipeline, run_pipeline
 from nexus.staging import Change, StagedBackend, apply_changes
-from tests.fakes import ScriptedOrchestrator, decide, final, scripted, tool_call
+from tests.fakes import ScriptedOrchestrator, decide, final, reviewing, scripted, tool_call
 from tests.paths import link_folder
 from tests.test_commands import toml_str
 
@@ -421,6 +421,8 @@ def team_graph(tmp_path, orchestrator, specialists):
     queue = list(specialists)
 
     def model_for(role):
+        if role == "review":
+            return reviewing()  # every batch is reviewed (tests/test_team_review.py)
         return orchestrator if role == "orchestrator" else queue.pop(0)
 
     return team.build(model_for=model_for, projects_dir=tmp_path / "projects").compile(name="team")

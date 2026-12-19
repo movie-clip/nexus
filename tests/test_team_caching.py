@@ -159,10 +159,11 @@ def test_reports_from_an_approval_and_a_command_are_reused_too(project, tmp_path
     result = resume_pipeline("t", {"decision": "approve", "note": ""}, open_runs_db(), graph=graph)
 
     assert result.status == "completed"
-    assert [r["role"] for r in result.state["reports"]] == ["engineer", "user", "tester"]
+    assert [r["role"] for r in result.state["reports"]] == ["engineer", "review", "user", "tester"]
     assert len(orch.calls) == 3
     assert_each_round_reuses_the_one_before(orch.calls)
-    assert [len(blocks(messages)) for _, messages in orch.calls] == [2, 4, 5]
+    # One more block a report: the engineer's, the review's, the user's, then the tester's.
+    assert [len(blocks(messages)) for _, messages in orch.calls] == [2, 5, 6]
 
 
 def test_a_follow_up_reuses_its_own_rounds(project):

@@ -1,16 +1,16 @@
 """Answer an engineering request with an orchestrator and specialist roles.
 
     START -> begin -> orchestrator
-             orchestrator -+- scout ---------------------------------------+
-               ^           +- reviewer ------------------------------------+
-               |           +- engineer -+- (no changes) -------------------+
-               |           |            +- approve -> apply -+- (no write) +
-               |           |                                 +- verify ----+
-               |           +- tester ---+- (bad command) ------------------+
-               |           |            +- approve_command -+- (rejected) -+
-               |           |            |                   +- run_command +
-               |           |            +- (auto) -> run_command ----------+
-               +-----------+--------------- reports back <-----------------+
+             orchestrator -+- scout ------------------------------------------------------+
+               ^           +- reviewer ---------------------------------------------------+
+               |           +- engineer -+- (no changes) ----------------------------------+
+               |           |            +- review -> approve -> apply -+- (no write) -----+
+               |           |                                           +- verify ---------+
+               |           +- tester ---+- (bad command) ---------------------------------+
+               |           |            +- approve_command -+- (rejected) ----------------+
+               |           |            |                   +- run_command ---------------+
+               |           |            +- (auto) -> run_command -------------------------+
+               +-----------+-------------------------- reports back <---------------------+
                            +- finish -> END
 
 Each round the orchestrator (one structured Claude call, no file access) reads
@@ -34,8 +34,15 @@ No specialist can open a secrets file or a file the project's config lists
 as ``private`` (``nexus.project_fs.Private``).
 
 Scout and reviewer are read-only Deep Agents (``nexus.agents.read_only_agent``).
-The engineer's writes are staged (``nexus.staging``): when it is done, the run
-pauses at ``approve`` and shows the whole batch as one diff. The user approves
+The engineer's writes are staged (``nexus.staging``). When it is done, ``review``
+checks the batch before the user sees it: a read-only agent that sees the
+project as the batch would leave it (``nexus.agents.batch_reviewer``) and has
+not seen the engineer's report ends with a verdict, "ok" or "fix", with its
+findings. It reports as "review" and doesn't use up a round; a batch is not
+reviewed when the request's budget is spent, when the project's files changed
+since staging, or when the review ends without a verdict, and the user is told
+which. Then the run
+pauses at ``approve`` and shows the whole batch as one diff, with the review. The user approves
 (``apply`` writes it to the project, or none of it if a file changed on disk since) or
 rejects with a note; either way the outcome goes back to the orchestrator as a
 report from "user". A batch that wasn't applied (rejected, or approved when a
@@ -75,9 +82,11 @@ from nexus import commands
 from nexus.agents import (
     CITING_LINES,
     StepLimit,
+    batch_reviewer,
     existing_dir,
     read_only_agent,
     run_agent,
+    run_for_verdict,
     skill_shelf,
     staged_engineer,
 )
@@ -125,9 +134,14 @@ to gather facts.
 - reviewer: checks a draft answer, a list of claims, or a change already \
 applied to the project (read-only) and returns a verdict per point with \
 evidence, or for a change, a Standards pass and a Spec pass. Use it when the \
-answer makes non-trivial claims, or after a non-trivial change was applied.
+answer makes non-trivial claims. A change is checked without you asking (see \
+engineer), so don't send the reviewer over the same change again unless its \
+"review" report says the batch was not reviewed.
 - engineer: changes the project. Use it only when the request asks for a \
-change. Its edits are staged and shown to the user as one batch; the user \
+change. Its edits are staged as one batch. Before the user sees it, the batch \
+is checked against the request and your brief by a reviewer who has not seen \
+the engineer's reasoning; the result is a report from "review", and the user \
+reads it beside the batch. The user \
 approves (it is applied to the project) or rejects it with a note. You then \
 get the outcome as a report from "user". The engineer cannot run builds or tests.
 - tester: runs one of the project's commands listed under <commands> (builds, \
@@ -160,7 +174,8 @@ commands again. If no "verify" report came, check the change with the \
 tester's fastest build command when one exists. If a check fails because of \
 the change, send the engineer a brief with the exact errors; if it fails for \
 another reason (environment, time limit, unrelated failures), don't loop: \
-report it in the answer. Send the reviewer to check a non-trivial change.
+report it in the answer. If the "review" report found problems and the user \
+approved the batch anyway, or the batch was not reviewed, say so in the answer.
 - Tests are written and run only when the request asks for them: then the \
 engineer writes them (say so in its brief) and the tester runs the narrowest \
 tests that cover the change. Don't run commands for a request that changes \
@@ -287,6 +302,58 @@ Report, file by file, what you changed and why; anything you were unsure \
 about; and how to verify the change (what to build or test).""",
 )
 
+# The review every staged batch gets before the user is asked about it: a fixed
+# step, not one of the orchestrator's choices. Anthropic's guidance for a review
+# is someone "who didn't write the code", in a fresh context that hasn't seen
+# the author's reasoning, and it warns that "a reviewer that's asked to find
+# problems will always find *something*" (Claude Code best practices). So this
+# reviewer gets the request, the brief and the diff, not the engineer's report,
+# and reports only what makes the change wrong. No skill: the code-review
+# skill's Standards pass is what it must leave out.
+REVIEW = Role(
+    model=DEFAULT_MODEL,
+    effort="medium",
+    max_model_calls=30,
+    prompt="""\
+You are the reviewer on an engineering team. An engineer has staged a change \
+to the project in your filesystem (`/` is the project root), and you check it \
+before the user is asked to approve it. You are given what the user asked for \
+(<request>; it may refer to an earlier conversation you can't see), what the \
+engineer was told to do (<brief>), and the change (<diff>).
+
+Nothing is written to the project yet. `read_file` shows a changed file as the \
+change would leave it, and a file the change deletes is not found. `ls`, \
+`glob` and `grep` show the project as it is now, without the change, so a new \
+file appears in none of them.
+
+Check the change against the code yourself: read each changed file in full, \
+and the code the change depends on or that depends on it.
+
+Report only what makes the change wrong:
+- it doesn't do what the brief and the request ask, or does only part of it;
+- it breaks something that works today, such as a caller or an implementer \
+that had to change with it;
+- it can't compile or load: a name that doesn't exist, a wrong signature, a \
+missing import.
+
+Leave out everything else: style, naming, other ways to write it, tests nobody \
+asked for, and whatever was already wrong before the change. A suspicion is \
+not a finding: check it in the code, and report it only if what you read \
+shows it.
+
+Your reply is the verdict. `verdict` is "fix" if you found at least one such \
+problem, otherwise "ok". `findings`, for "fix": each problem, with its file, \
+the code quoted, why it is wrong and what would be right. For "ok": what you \
+checked, in a sentence or two. The user reads your findings beside the diff.
+
+Quote code instead of citing line numbers in a changed file: `grep` numbers \
+its lines as they are before the change.
+
+You have read-only access and cannot change files.""",
+)
+
+REVIEW_BRIEF = "Review the engineer's staged batch before the user is asked about it."
+
 # What apply reports to the route after it: only a written batch is verified.
 APPLIED, NOT_APPLIED = "applied", "not_applied"
 
@@ -308,6 +375,17 @@ class Decision(BaseModel):
     answer: str = Field(description="The final answer; empty unless next is finish.")
 
 
+class Review(BaseModel):
+    """The verdict of the review of a staged batch."""
+
+    verdict: Literal["ok", "fix"] = Field(
+        description='"fix" if at least one problem makes the change wrong, otherwise "ok".'
+    )
+    findings: str = Field(
+        description="For fix: each problem and what would be right. For ok: what was checked."
+    )
+
+
 class FinalDecision(BaseModel):
     """The only schema offered once no rounds are left."""
 
@@ -318,7 +396,9 @@ class FinalDecision(BaseModel):
 
 
 class Report(TypedDict):
-    role: str  # a specialist, or "user" for an approval outcome
+    # A specialist; "user" for an approval outcome; "review" for the review of
+    # a staged batch; "verify" for a command run after an approved change.
+    role: str
     brief: str
     report: str
 
@@ -364,6 +444,9 @@ class TeamState(BaseState, total=False):
     follow_up: str  # set by the input, moved into request by next_turn
     brief: str
     pending: list[ChangeDict]  # the engineer's staged batch, awaiting approval
+    # The review of the pending batch: {"verdict": "ok" | "fix", "findings": str},
+    # or, for a batch that was not reviewed, {"verdict": "", "findings": why}.
+    review: dict
     # The last batch the user decided on that wasn't applied: rejected, or
     # approved when a file had changed on disk. With their note:
     # {"batch": [...], "note": str, "approved": bool}. Staged again for the next
@@ -380,6 +463,8 @@ def role_spec(role: str) -> Role:
         return ORCHESTRATOR
     if role == "engineer":
         return ENGINEER
+    if role == "review":
+        return REVIEW
     return READ_ONLY_SPECIALISTS[role]
 
 
@@ -403,9 +488,9 @@ def turn_start(state: TeamState) -> tuple[int, float]:
 
 def rounds_used(state: TeamState) -> int:
     """Dispatches the orchestrator chose for the current request; approval
-    outcomes and verify runs don't count."""
+    outcomes, reviews of a batch and verify runs don't count."""
     reports = state.get("reports", [])[turn_start(state)[0] :]
-    return sum(1 for r in reports if r["role"] not in ("user", "verify"))
+    return sum(1 for r in reports if r["role"] not in ("user", "review", "verify"))
 
 
 @dataclass(frozen=True)
@@ -532,6 +617,29 @@ def earlier_batch_note(unapplied: dict, staged: list[str], skipped: list[str]) -
         if skipped:
             lines.append(not_staged)
     return "\n".join(["<earlier_batch>", *lines, "</earlier_batch>"])
+
+
+def review_message(state: TeamState, batch: list[ChangeDict]) -> str:
+    """What the reviewer of a staged batch is given: the request, the
+    engineer's brief and the diff. Not the engineer's report (see ``REVIEW``)."""
+    return (
+        f"<request>\n{state['request']}\n</request>\n\n"
+        f"<brief>\n{state['brief']}\n</brief>\n\n"
+        f"<diff>\n{unified_diff(batch)}</diff>"
+    )
+
+
+def not_reviewed(why: str) -> dict:
+    """``TeamState.review`` for a batch that was not reviewed."""
+    return {"verdict": "", "findings": why}
+
+
+def review_text(review: dict) -> str:
+    """A batch's review (``TeamState.review``) as the user and the orchestrator read it."""
+    if not review["verdict"]:
+        return f"The batch was not reviewed: {review['findings']}"
+    found = "problems" if review["verdict"] == "fix" else "no problems"
+    return f"The review found {found}.\n\n{review['findings']}"
 
 
 def unified_diff(batch: list[ChangeDict]) -> str:
@@ -688,15 +796,64 @@ def build(
             "brief": state["brief"],
             "report": f"{text}\n\nStaged files: {files}",
         }
-        return {"reports": [report], "pending": batch, "unapplied": {}, "cost_usd": cost}
+        return {
+            "reports": [report],
+            "pending": batch,
+            "review": {},
+            "unapplied": {},
+            "cost_usd": cost,
+        }
+
+    def review(state: TeamState) -> dict:
+        """Check the engineer's staged batch before the user is asked about it."""
+        batch = state["pending"]
+        cost = 0.0
+        if Limits.of(state).money_left <= 0:
+            outcome = not_reviewed("the request's budget is spent.")
+        else:
+            private = commands.private_of(state["project"], projects_dir)
+            limit = step_limit(REVIEW)
+            with tempfile.TemporaryDirectory(prefix="nexus-review-") as staging:
+                agent, changed = batch_reviewer(
+                    state["project"],
+                    staging,
+                    [Change(**c) for c in batch],
+                    model_for("review"),
+                    REVIEW.prompt,
+                    limit,
+                    Review,
+                    private,
+                )
+                if changed:
+                    # What the agent would read is no longer the batch.
+                    outcome = not_reviewed(
+                        "these files changed in the project after the batch was staged: "
+                        f"{', '.join(changed)}."
+                    )
+                else:
+                    verdict, notes, cost = run_for_verdict(
+                        agent, review_message(state, batch), limit
+                    )
+                    if isinstance(verdict, Review):
+                        findings = "\n\n".join(filter(None, [verdict.findings.strip(), notes]))
+                        outcome = {"verdict": verdict.verdict, "findings": findings}
+                    else:
+                        outcome = not_reviewed(
+                            f"the review ended without a verdict. {notes}".strip()
+                        )
+        log.info("review verdict=%s", outcome["verdict"] or "none")
+        report: Report = {"role": "review", "brief": REVIEW_BRIEF, "report": review_text(outcome)}
+        return {"reports": [report], "review": outcome, "cost_usd": cost}
 
     def approve(state: TeamState) -> dict:
         # Nothing but the question happens here: on resume LangGraph re-runs
         # this node from the top, and interrupt() returns the user's decision.
         batch = state["pending"]
+        engineer_report = next(r for r in reversed(state["reports"]) if r["role"] == "engineer")
         question = {
             "question": "Apply these changes to the project?",
-            "summary": state["reports"][-1]["report"],
+            "summary": engineer_report["report"],
+            "review": review_text(state["review"]),
             "files": [c["path"] for c in batch],
             "diff": unified_diff(batch),
         }
@@ -832,11 +989,14 @@ def build(
         lambda state: state["verdict"],
         {**{role: role for role in SPECIALISTS}, "tester": "tester", "finish": END},
     )
+    # A model-driven node like the specialists: not retried.
+    graph.add_node("review", review)
     graph.add_conditional_edges(
         "engineer",
-        lambda state: "approve" if state.get("pending") else "orchestrator",
-        ["approve", "orchestrator"],
+        lambda state: "review" if state.get("pending") else "orchestrator",
+        ["review", "orchestrator"],
     )
+    graph.add_edge("review", "approve")
     graph.add_edge("approve", "apply")
     graph.add_conditional_edges(
         "apply",

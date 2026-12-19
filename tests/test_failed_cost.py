@@ -16,7 +16,16 @@ from langgraph.graph.state import CompiledStateGraph
 
 from nexus.pipelines import ask, team
 from nexus.run import open_runs_db, resume_pipeline, run_pipeline, saved_run
-from tests.fakes import ScriptedOrchestrator, decide, failing, final, scripted, tool_call, user_text
+from tests.fakes import (
+    ScriptedOrchestrator,
+    decide,
+    failing,
+    final,
+    reviewing,
+    scripted,
+    tool_call,
+    user_text,
+)
 
 SONNET = "claude-sonnet-5-5"
 INJECTED = "RuntimeError('injected API failure')"
@@ -52,6 +61,8 @@ def team_graph(orchestrator, specialists):
     queue = list(specialists)
 
     def model_for(role):
+        if role == "review":
+            return reviewing()  # every batch is reviewed (tests/test_team_review.py)
         return orchestrator if role == "orchestrator" else queue.pop(0)
 
     return team.build(model_for=model_for).compile(name="team")
@@ -213,7 +224,8 @@ def test_the_orchestrator_failing_after_an_approval_adds_what_it_spent(project):
     assert (project / "Jump.cs").read_text() == "class Leap {}\n"
     result = resume(graph)
     assert result.status == "completed"
-    assert [r["role"] for r in result.state["reports"]] == ["engineer", "user"]  # applied once
+    # Applied once:
+    assert [r["role"] for r in result.state["reports"]] == ["engineer", "review", "user"]
 
 
 # --- the ask pipeline ---------------------------------------------------------------

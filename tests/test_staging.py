@@ -498,3 +498,22 @@ def test_one_file_named_two_ways_is_one_entry_with_every_edit(project, backend):
     ]
     assert backend.delete("/NEW.txt").error is None
     assert [change.path for change in backend.changes()] == ["/src/A.cs"]
+
+
+def test_a_sealed_batch_can_be_read_but_not_changed(project, backend):
+    """The review before approval reads a batch through this backend; it must
+    not be able to add to what the user is then asked to approve."""
+    backend.edit("/src/A.cs", "int x = 1;", "int x = 2;")
+    batch = backend.changes()
+    backend.seal()
+
+    closed = "can't be changed: this batch is closed"
+    assert backend.write("/New.cs", "x").error == f"Error: '/New.cs' {closed}"
+    assert backend.edit("/src/A.cs", "int x = 2;", "int x = 3;").error == (
+        f"Error: '/src/A.cs' {closed}"
+    )
+    assert backend.delete("/README.md").error == f"Error: '/README.md' {closed}"
+    assert backend.restage([Change("/README.md", "hello\n", "bye\n")]) == ([], ["/README.md"])
+    assert backend.changes() == batch
+    assert "int x = 2;" in backend.read("/src/A.cs").file_data["content"]
+    assert backend.read("/README.md").file_data["content"] == "hello\n"

@@ -11,7 +11,8 @@ The engineer agent sees the project through ``StagedBackend``:
 
 When the agent is done, ``changes()`` returns the batch as before/after text,
 which the user approves or rejects as a whole; ``apply_changes`` writes an
-approved batch to the project.
+approved batch to the project. ``restage`` puts a batch back, for an agent that
+revises it or (after ``seal``, which refuses every further change) only reads it.
 
 Line endings are kept line by line (``restore_endings``): files can mix CRLF
 and LF, and the review diff doesn't show endings, so any ending the change
@@ -82,6 +83,7 @@ class StagedBackend(BackendProtocol):
         self.stage = FilesystemBackend(root_dir=self.stage_root, virtual_mode=True)
         self.touched: set[str] = set()  # staged writes and edits, by canonical path
         self.deleted: set[str] = set()
+        self.sealed = False  # see seal
         # The batch's name for each file it holds, by its name with case folded
         # where file names ignore case: `/New.cs` and `/new.cs` are one file there.
         self._names: dict[str, str] = {}
@@ -96,6 +98,8 @@ class StagedBackend(BackendProtocol):
     def _changeable(self, file_path: str) -> str:
         """``_name`` for a file the agent wants to change; ``PathRefused`` if it may not."""
         real, path = locate(self.root, file_path)
+        if self.sealed:
+            raise PathRefused(f"'{path}' can't be changed: this batch is closed")
         refuse_change(self.root, real, path, self.private)
         return self._names.setdefault(os.path.normcase(path), path)
 
@@ -256,6 +260,11 @@ class StagedBackend(BackendProtocol):
                 self.touched.add(path)
             staged.append(path)
         return staged, skipped
+
+    def seal(self) -> None:
+        """Close the batch: from now on every change is refused. For an agent
+        that reads a batch and must not add to it (the review before approval)."""
+        self.sealed = True
 
     # --- helpers --------------------------------------------------------------
 

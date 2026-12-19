@@ -24,6 +24,7 @@ from langchain.agents.middleware import (
     ModelCallLimitMiddleware,
     ModelRequest,
 )
+from langchain.agents.structured_output import ProviderStrategy, StructuredOutputValidationError
 from langchain_core.callbacks import get_usage_metadata_callback
 from langchain_core.exceptions import ModelRefusalError
 from langchain_core.language_models import BaseChatModel
@@ -31,7 +32,7 @@ from langchain_core.messages import HumanMessage
 
 from nexus.models import cost_usd
 from nexus.project_fs import Private, ProjectFiles
-from nexus.staging import StagedBackend
+from nexus.staging import Change, StagedBackend
 
 log = logging.getLogger("nexus.agents")
 
@@ -257,7 +258,23 @@ def read_only_agent(
       failure it starts over.
     """
     private = private or Private()
-    backend = with_scratch(ProjectFiles(project, private), skills)
+    files = ProjectFiles(project, private)
+    return _reader(files, model, system_prompt, name, limit, skills, private)
+
+
+def _reader(
+    files: BackendProtocol,
+    model: BaseChatModel,
+    system_prompt: str,
+    name: str,
+    limit: StepLimit,
+    skills: str | None,
+    private: Private,
+    **options: Any,
+):
+    """A Deep Agent with the four read tools over ``files``; ``options`` are
+    more ``create_deep_agent`` arguments."""
+    backend = with_scratch(files, skills)
     permissions = READ_ONLY_PERMISSIONS + no_reading(private)
     agent = create_deep_agent(
         model=model,
@@ -269,8 +286,56 @@ def read_only_agent(
         name=name,
         checkpointer=NO_SAVED_STEPS,
         **skill_options(skills),
+        **options,
     )
     return built(agent, name, READ_TOOLS)
+
+
+def batch_reviewer(
+    project: str,
+    staging_dir: str,
+    batch: list[Change],
+    model: BaseChatModel,
+    system_prompt: str,
+    limit: StepLimit,
+    verdict: type,
+    private: Private | None = None,
+):
+    """A read-only Deep Agent that sees ``project`` as a staged batch would
+    leave it, and ends with a ``verdict`` (a Pydantic model): the review of a
+    batch before the user is asked about it.
+
+    The batch is staged again in ``staging_dir`` and then closed
+    (``StagedBackend.seal``), so ``read_file`` shows the batch's versions and
+    nothing can be added to it. Otherwise it is ``read_only_agent``: the four
+    read tools, every write denied, no sub-agents, no shell, secrets and
+    private files unreadable.
+
+    The verdict is the model's own structured output (LangChain's
+    ``ProviderStrategy``), named outright: left to pick, LangChain falls back
+    to an extra tool for a model it doesn't know to support that, and the
+    agent would no longer have exactly the read tools.
+
+    Returns ``(agent, changed)``. ``changed`` lists the batch's files that
+    could not be staged because the project's file no longer holds what the
+    batch was made from; the view is then not the batch, and the agent should
+    not be run.
+    """
+    private = private or Private()
+    staged = StagedBackend(project, staging_dir, private)
+    _, changed = staged.restage(batch)
+    staged.seal()
+    agent = _reader(
+        staged,
+        model,
+        system_prompt,
+        "review",
+        limit,
+        None,
+        private,
+        response_format=ProviderStrategy(verdict),
+    )
+    return agent, changed
 
 
 def engineer_permissions(private: Private) -> list[FilesystemPermission]:
@@ -333,6 +398,27 @@ def run_agent(agent, message: str, limit: StepLimit) -> tuple[str, float]:
     hit its step limit, or its last reply ended early (cut off at the output
     limit, declined by a safety classifier, or empty), the text says so: the
     report may be incomplete, and whoever reads it must know.
+    """
+    text, notes, _, cost = _run(agent, message, limit)
+    return "\n\n".join([text, *notes]).strip(), cost
+
+
+def run_for_verdict(agent, message: str, limit: StepLimit) -> tuple[Any, str, float]:
+    """Run an agent built to end with a structured verdict (``batch_reviewer``);
+    return the verdict, what went wrong at the end, and what it cost.
+
+    The verdict is ``None`` when the run ended without one: the last reply was
+    cut off, declined, or not in the format, or the agent was stopped at its
+    step limit before it replied. The second value then says which; it can
+    also be non-empty beside a verdict (one written on the last allowed step).
+    """
+    _, notes, verdict, cost = _run(agent, message, limit)
+    return verdict, " ".join(notes), cost
+
+
+def _run(agent, message: str, limit: StepLimit) -> tuple[str, list[str], Any, float]:
+    """Run an agent on one message: its last reply's text, notes on how it
+    ended (see ``run_agent``), its structured result if it gave one, its cost.
 
     A declined reply reaches here as ``ModelRefusalError``, which Deep Agents
     raises for one (its ``ModelRefusalMiddleware``). It becomes the report, so
@@ -341,14 +427,17 @@ def run_agent(agent, message: str, limit: StepLimit) -> tuple[str, float]:
     the agent did before it was declined still counts: its cost, and for the
     engineer the files it had staged.
     """
-    declined = False
+    declined = malformed = False
+    result = None
     with get_usage_metadata_callback() as usage:
         try:
-            last = agent.invoke({"messages": [{"role": "user", "content": message}]})["messages"][
-                -1
-            ]
+            out = agent.invoke({"messages": [{"role": "user", "content": message}]})
+            last, result = out["messages"][-1], out.get("structured_response")
         except ModelRefusalError as exc:
             declined, last = True, exc.raw_message
+        except StructuredOutputValidationError as exc:
+            # The last reply was not what the agent's result format asks for.
+            malformed, last = True, exc.ai_message
     text = last.text if last is not None else ""
     metadata = getattr(last, "response_metadata", None) or {}
     notes = []
@@ -366,6 +455,8 @@ def run_agent(agent, message: str, limit: StepLimit) -> tuple[str, float]:
         notes.append(
             "(The reply was cut off at the model's output limit; this report is incomplete.)"
         )
+    elif malformed:
+        notes.append("(The reply was not in the format asked for.)")
     elif not text.strip():
         notes.append("(The agent ended without a report.)")
-    return "\n\n".join([text, *notes]).strip(), cost_usd(usage.usage_metadata)
+    return text, notes, result, cost_usd(usage.usage_metadata)

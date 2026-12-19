@@ -128,6 +128,21 @@ def final(
     )
 
 
+def review_reply(
+    verdict: str = "ok", findings: str = "Nothing wrong with the change."
+) -> AIMessage:
+    """The reply a review of a staged batch ends with: its verdict, as the
+    JSON the API's structured output returns."""
+    return final(json.dumps({"verdict": verdict, "findings": findings}))
+
+
+def reviewing(
+    verdict: str = "ok", findings: str = "Nothing wrong with the change."
+) -> ScriptedModel:
+    """A reviewer's model that gives its verdict at once."""
+    return scripted(review_reply(verdict, findings))
+
+
 class ScriptedOrchestrator:
     """Replays orchestrator decisions through ``with_structured_output``.
 

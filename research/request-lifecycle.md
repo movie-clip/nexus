@@ -68,7 +68,7 @@ Each round is one orchestrator decision and one step.
   note when the agent hit its step limit, or when its last reply was cut off
   at the output limit, declined by a safety classifier, or empty.
 
-### Engineer (`engineer` in `team.build`) -> approve -> apply -> verify
+### Engineer (`engineer` in `team.build`) -> review -> approve -> apply -> verify
 
 - Same kind of Deep Agent, but its backend is `StagedBackend`: edits go to a
   temporary staging folder, never the project. It uses the same path rule,
@@ -78,7 +78,18 @@ Each round is one orchestrator decision and one step.
   and is staged again before the engineer starts (`StagedBackend.restage`,
   only files the project still matches). The engineer is shown the user's
   note and revises the batch instead of redoing the work.
-- If it staged anything, `approve` calls `interrupt()` with one unified diff:
+- If it staged anything, `review` checks the batch first. A read-only Deep
+  Agent (`agents.batch_reviewer`, up to 30 calls, no skills) reads the project
+  through a `StagedBackend` with the batch staged again and closed, so it sees
+  the files as the batch would leave them. It is given the request, the
+  engineer's brief and the diff, not the engineer's report. Its last reply is
+  typed: `Review {verdict: ok | fix, findings}`, the model's structured output
+  through LangChain's `ProviderStrategy`. The result is kept in state
+  (`review`) and reported with role `review`, which uses no round. No review
+  happens when the request's budget is spent, when a file of the batch changed
+  on disk after staging, or when the reply carried no verdict; `review` then
+  says why.
+- Then `approve` calls `interrupt()` with the review and one unified diff:
   the process exits 4. `nexus.resume --decision approve|reject` re-enters
   `approve`. On approve, `apply` writes the whole batch, or none of it when
   any file changed on disk since staging (`staging.apply_changes`). On reject
@@ -113,6 +124,7 @@ budget.
 | orchestrator | 1 per round (+ up to 2 fixes) | route + brief / command / final answer | yes: JSON schema (structured output) |
 | scout, reviewer | up to 30 per dispatch | free-text report | no |
 | engineer | up to 60 per dispatch | staged files + free-text report | files yes (backend), report no |
+| review of a batch | up to 30 per batch | verdict + findings | yes: JSON schema (structured output) |
 | tester, verify, approve, apply | 0 | plain code | n/a |
 
 From the trace analysis of 2026-10-10 (thread `team-20261008T002607`): the

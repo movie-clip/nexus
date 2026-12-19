@@ -100,6 +100,8 @@ def show(result: RunResult, as_json: bool = False, saved: bool = False) -> int:
     elif result.status == "waiting":
         asked = result.waiting_for or {}
         print(asked.get("summary", ""))
+        if asked.get("review"):  # a batch's review, before the question about it
+            print(f"\n{asked['review']}")
         print(f"\n{asked.get('question', 'Waiting for a decision.')}\n")
         print(asked.get("diff") or asked.get("command", ""))
     cost = result.state.get("cost_usd", 0.0)

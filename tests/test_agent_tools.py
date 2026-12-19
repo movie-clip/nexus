@@ -16,11 +16,13 @@ import pytest
 from deepagents import create_deep_agent
 from deepagents.backends import FilesystemBackend
 from langchain_core.messages import ToolMessage
+from pydantic import BaseModel
 
 from nexus.agents import (
     ENGINEER_TOOLS,
     READ_ONLY_PERMISSIONS,
     StepLimit,
+    batch_reviewer,
     built,
     file_tools,
     read_only_agent,
@@ -30,7 +32,16 @@ from nexus.agents import (
 from nexus.models import make_model
 from nexus.pipelines import ask, team
 from nexus.run import open_runs_db, run_pipeline
-from tests.fakes import ScriptedModel, ScriptedOrchestrator, decide, final, scripted, tool_call
+from nexus.staging import Change, StagedBackend
+from tests.fakes import (
+    ScriptedModel,
+    ScriptedOrchestrator,
+    decide,
+    final,
+    reviewing,
+    scripted,
+    tool_call,
+)
 
 READ = {"ls", "read_file", "glob", "grep"}
 CHANGE = READ | {"write_file", "edit_file", "delete"}
@@ -176,6 +187,8 @@ def test_a_run_with_such_a_model_fails_at_that_step_and_says_why(project, tmp_pa
     orch = ScriptedOrchestrator(decide("scout", brief="Look."), decide("finish", answer="Done."))
 
     def model_for(role):
+        if role == "review":
+            return reviewing()  # every batch is reviewed (tests/test_team_review.py)
         return orch if role == "orchestrator" else scout
 
     graph = team.build(model_for=model_for, projects_dir=tmp_path / "projects").compile(name="team")
@@ -217,3 +230,67 @@ def test_an_agent_on_nexuss_own_model_is_built(project, tmp_path):
         str(project), str(tmp_path / "stage"), model, "You code.", StepLimit(10)
     )
     assert registered(engineer) == CHANGE
+
+
+def test_the_reviewer_of_a_batch_has_the_four_read_tools_over_a_closed_batch(project, tmp_path):
+    class Verdict(BaseModel):
+        ok: bool
+
+    before = (project / "A.cs").read_bytes().decode()
+    model = scripted(tool_call("read_file", file_path="/A.cs"), final('{"ok": true}'))
+    agent, changed = batch_reviewer(
+        str(project),
+        str(tmp_path / "stage"),
+        [Change("/A.cs", before, "class B {}\n")],
+        model,
+        "You review.",
+        StepLimit(5),
+        Verdict,
+    )
+    out = agent.invoke({"messages": [{"role": "user", "content": "go"}]})
+
+    assert changed == []
+    assert registered(agent) == READ
+    assert set(model.seen_tools[0]) == READ  # the verdict is not asked for with an extra tool
+    assert out["structured_response"] == Verdict(ok=True)
+    (read,) = [m for m in out["messages"] if isinstance(m, ToolMessage)]
+    assert "class B {}" in read.content
+    assert before == (project / "A.cs").read_bytes().decode()
+
+
+def test_a_batch_reviewer_names_the_files_that_no_longer_match_the_batch(project, tmp_path):
+    class Verdict(BaseModel):
+        ok: bool
+
+    _, changed = batch_reviewer(
+        str(project),
+        str(tmp_path / "stage"),
+        [Change("/A.cs", "something else\n", "class B {}\n")],
+        scripted(),
+        "You review.",
+        StepLimit(5),
+        Verdict,
+    )
+    assert changed == ["/A.cs"]
+
+
+def test_the_batch_a_reviewer_reads_is_closed(project, tmp_path, monkeypatch):
+    class Verdict(BaseModel):
+        ok: bool
+
+    sealed = []
+    seal = StagedBackend.seal
+
+    def recording(backend):
+        sealed.append(backend)
+        seal(backend)
+
+    monkeypatch.setattr(StagedBackend, "seal", recording)
+    batch_reviewer(
+        str(project), str(tmp_path / "stage"), [], scripted(), "You review.", StepLimit(5), Verdict
+    )
+
+    (backend,) = sealed
+    assert backend.write("/New.cs", "x").error == (
+        "Error: '/New.cs' can't be changed: this batch is closed"
+    )

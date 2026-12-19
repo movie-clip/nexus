@@ -6,7 +6,15 @@ import pytest
 
 from nexus.pipelines import team
 from nexus.run import open_runs_db, resume_pipeline, run_pipeline
-from tests.fakes import ScriptedOrchestrator, decide, final, scripted, tool_call, user_text
+from tests.fakes import (
+    ScriptedOrchestrator,
+    decide,
+    final,
+    reviewing,
+    scripted,
+    tool_call,
+    user_text,
+)
 from tests.test_commands import FAKE_TOOL, write_config
 
 CONFIG = """\
@@ -39,6 +47,8 @@ def make_graph(tmp_path, orchestrator, engineers=()):
     queue = list(engineers)
 
     def model_for(role):
+        if role == "review":
+            return reviewing()  # every batch is reviewed (tests/test_team_review.py)
         return orchestrator if role == "orchestrator" else queue.pop(0)
 
     builder = team.build(model_for=model_for, projects_dir=tmp_path / "projects")
@@ -172,7 +182,7 @@ def test_change_then_build_flow(project, tmp_path):
     result = resume_pipeline("t", {"decision": "approve"}, open_runs_db(), graph=graph)
 
     assert result.status == "completed"
-    assert [r["role"] for r in result.state["reports"]] == ["engineer", "user", "tester"]
+    assert [r["role"] for r in result.state["reports"]] == ["engineer", "review", "user", "tester"]
     assert (project / "Jump.cs").read_bytes() == b"float Speed = 12f;\r\n"
     assert "Result: succeeded" in result.state["reports"][-1]["report"]
 
@@ -236,8 +246,8 @@ def test_an_approved_batch_is_verified_without_asking(project, tmp_path):
 
     assert result.status == "completed"
     roles = [r["role"] for r in result.state["reports"]]
-    assert roles == ["engineer", "user", "verify", "verify"]
-    build, tests = result.state["reports"][2:]
+    assert roles == ["engineer", "review", "user", "verify", "verify"]
+    build, tests = result.state["reports"][3:]
     assert build["brief"] == "Run automatically after the approved change: build"
     assert "Command: build" in build["report"] and "Result: succeeded" in build["report"]
     assert "Command: tests" in tests["report"]
@@ -254,7 +264,7 @@ def test_a_batch_that_was_not_applied_is_not_verified(project, tmp_path):
 
     result = resume_pipeline("t", {"decision": "approve"}, open_runs_db(), graph=graph)
 
-    assert [r["role"] for r in result.state["reports"]] == ["engineer", "user"]
+    assert [r["role"] for r in result.state["reports"]] == ["engineer", "review", "user"]
     assert "nothing was written" in result.state["reports"][-1]["report"]
 
 
@@ -279,7 +289,7 @@ def test_a_rejected_batch_is_not_verified(project, tmp_path):
     orch = ScriptedOrchestrator(decide("engineer", brief="b"), decide("finish", answer="a"))
     result = change_and_approve(project, tmp_path, orch, decision="reject")
 
-    assert [r["role"] for r in result.state["reports"]] == ["engineer", "user"]
+    assert [r["role"] for r in result.state["reports"]] == ["engineer", "review", "user"]
     assert not (project / "tracked.txt").exists()
 
 

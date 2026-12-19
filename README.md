@@ -29,10 +29,10 @@ PowerShell is reading them in its own code page: run
 By default a **team** answers (`pipelines/team.py`):
 
 ```
-request -> orchestrator -+- scout -----------------------------------+
-              ^          +- reviewer --------------------------------+
-              |          +- engineer -> (pause: you approve) -> verify +-> report back
-              |          +- tester -> (pause unless "auto") -> run --+
+request -> orchestrator -+- scout ---------------------------------------------+
+              ^          +- reviewer ------------------------------------------+
+              |          +- engineer -> review -> (pause: you approve) -> verify +-> report back
+              |          +- tester -> (pause unless "auto") -> run ------------+
               +----------+- finish -> answer
 ```
 
@@ -50,8 +50,21 @@ request -> orchestrator -+- scout -----------------------------------+
 - The **scout** finds what is actually in the repo; the **reviewer** checks a
   draft, claims, or an applied change against the code. Each sees only its brief.
 - The **engineer** changes the project, but only through staging: its edits
-  never touch the project directly. When it is done the run **pauses** (exit
-  code 4) and prints the whole batch as one diff. Nothing is written until you
+  never touch the project directly. When it is done, the batch is **reviewed
+  before you see it**. A second agent, read-only, reads the project as the
+  batch would leave it. It is given your request, the engineer's brief and the
+  diff, but not the engineer's own account of the change. It reports only what
+  makes the change wrong (it doesn't do what was asked, it breaks something
+  that works today, it can't compile), not style, and ends with a verdict:
+  ok, or fix with its findings. The review is a fixed step, not the
+  orchestrator's choice; it costs model calls, which count toward the budget,
+  but no round. A batch goes unreviewed, and you are told so, when the
+  request's budget is already spent, when one of its files changed on disk
+  after staging, or when the review ended without a verdict (cut off,
+  declined, out of steps).
+
+  Then the run **pauses** (exit code 4) and prints the engineer's summary, the
+  review, and the whole batch as one diff. Nothing is written until you
   decide:
 
   ```sh
@@ -117,7 +130,8 @@ request -> orchestrator -+- scout -----------------------------------+
   - at most `--budget` US dollars per request (default 2), checked before
     each round, so a request can only go over by the round that crossed it;
   - each specialist gets a number of model calls (scout and reviewer 30,
-    engineer 60, `--pipeline ask` 30). On the last one it can't use tools and
+    engineer 60, the review of a batch 30, `--pipeline ask` 30). On the last
+    one it can't use tools and
     must write its report, which then says it was cut short. A report also
     says so when the model's last reply was cut off at its output limit, was
     declined by a safety classifier, or was empty.
@@ -142,7 +156,8 @@ request -> orchestrator -+- scout -----------------------------------+
 - `--pipeline ask` uses a single agent instead (`pipelines/ask.py`). It
   records the project's commit the same way.
 
-The scout, the reviewer and `--pipeline ask` are **read-only**: they can list,
+The scout, the reviewer, the review of a batch and `--pipeline ask` are
+**read-only**: they can list,
 read, glob and grep inside `--project` and nothing else. They have those four
 tools and no other file tool (Deep Agents' allowlist for its file tools; the
 engineer's list adds write, edit and delete), writes are denied by permission
@@ -353,7 +368,7 @@ src/nexus/
   agents.py       shared Deep Agent pieces: read_only_agent, staged_engineer, permissions, skill shelves, run_agent
   skills/         Agent Skills the specialists may read (copied from mattpocock/skills, adapted)
   project_fs.py   the one rule for paths (the real file decides) and ProjectFiles, the read-only project backend
-  staging.py      StagedBackend (the engineer's writes go here) and apply_changes
+  staging.py      StagedBackend (the engineer's writes go here; the review reads a batch through it) and apply_changes
   commands.py     the tester's commands: per-project config, checks, running, reports
   revision.py     `begin`, every pipeline's first step: the commit the project (and nexus) is at
   resume.py       `python -m nexus.resume`
@@ -362,7 +377,7 @@ src/nexus/
   tracing.py      optional Langfuse tracing, with nexus's secrets masked
   errors.py       InputError
   pipelines/
-    team.py       orchestrator + scout + reviewer + engineer + tester (default for `python -m nexus`)
+    team.py       orchestrator + scout + reviewer + engineer + review of each batch + tester (default for `python -m nexus`)
     ask.py        a single read-only Deep Agent
     smoke.py      the engine's own test pipeline: routing scenarios and failure drills
 projects/         per-project commands the tester may run (<name>.toml)

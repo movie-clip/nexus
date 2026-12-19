@@ -21,7 +21,7 @@ from nexus.agents import (
 )
 from nexus.pipelines import team
 from nexus.run import open_runs_db, run_pipeline
-from tests.fakes import ScriptedOrchestrator, decide, final, scripted, tool_call
+from tests.fakes import ScriptedOrchestrator, decide, final, reviewing, scripted, tool_call
 
 LIBRARY = Path(nexus.__file__).parent / "skills"
 SKILLS = sorted(p.name for p in LIBRARY.iterdir() if p.is_dir())
@@ -172,6 +172,8 @@ def test_each_role_gets_its_skills(project):
     models = {r: scripted(final("ok")) for r in ("scout", "reviewer", "engineer")}
 
     def model_for(role):
+        if role == "review":
+            return reviewing()  # every batch is reviewed (tests/test_team_review.py)
         return orch if role == "orchestrator" else models[role]
 
     graph = team.build(model_for=model_for).compile(name="team")

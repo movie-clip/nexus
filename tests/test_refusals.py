@@ -16,7 +16,15 @@ from langchain_core.exceptions import ModelRefusalError
 from nexus.agents import StepLimit, read_only_agent, run_agent
 from nexus.pipelines import team
 from nexus.run import open_runs_db, run_pipeline
-from tests.fakes import REFUSAL, ScriptedOrchestrator, api_reply, claude_replying, decide, user_text
+from tests.fakes import (
+    REFUSAL,
+    ScriptedOrchestrator,
+    api_reply,
+    claude_replying,
+    decide,
+    reviewing,
+    user_text,
+)
 
 DECLINED = "(The model declined to continue (refusal: cyber); this report is incomplete.)"
 INPUT_PRICE = 2.00 / 1_000_000  # Sonnet 5.5, US dollars per input token
@@ -80,6 +88,8 @@ def test_a_reply_that_was_not_declined_is_untouched(project):
 
 def team_run(project, orchestrator, specialist=None):
     def model_for(role):
+        if role == "review":
+            return reviewing()  # every batch is reviewed (tests/test_team_review.py)
         return orchestrator if role == "orchestrator" else specialist
 
     graph = team.build(model_for=model_for).compile(name="team")

@@ -15,7 +15,7 @@ from langchain_core.messages import AIMessage, ToolMessage
 
 from nexus.pipelines import team
 from nexus.run import open_runs_db, resume_pipeline, run_pipeline
-from tests.fakes import ScriptedOrchestrator, decide, failing, final, scripted, tool_call
+from tests.fakes import ScriptedOrchestrator, decide, failing, final, reviewing, scripted, tool_call
 
 
 @pytest.fixture
@@ -31,6 +31,8 @@ def team_graph(orchestrator, specialist_models):
     models = list(specialist_models)
 
     def model_for(role):
+        if role == "review":
+            return reviewing()  # every batch is reviewed (tests/test_team_review.py)
         return orchestrator if role == "orchestrator" else models.pop(0)
 
     return team.build(model_for=model_for).compile(name="team")

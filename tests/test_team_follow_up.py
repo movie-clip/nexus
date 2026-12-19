@@ -6,7 +6,15 @@ from nexus.models import PRICES
 from nexus.pipelines import team
 from nexus.revision import revision_of
 from nexus.run import open_runs_db, resume_pipeline, run_pipeline
-from tests.fakes import ScriptedOrchestrator, decide, final, scripted, tool_call, user_text
+from tests.fakes import (
+    ScriptedOrchestrator,
+    decide,
+    final,
+    reviewing,
+    scripted,
+    tool_call,
+    user_text,
+)
 from tests.test_team_engineer import ORIGINAL, engineer_that_edits
 
 REQUEST = "Review Jump.cs and plan the fixes first."
@@ -24,6 +32,8 @@ def make_graph(orchestrator, specialists: dict):
     queues = {role: list(models) for role, models in specialists.items()}
 
     def model_for(role):
+        if role == "review":
+            return reviewing()  # every batch is reviewed (tests/test_team_review.py)
         return orchestrator if role == "orchestrator" else queues[role].pop(0)
 
     return team.build(model_for=model_for).compile(name="team")

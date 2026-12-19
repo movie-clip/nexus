@@ -11,7 +11,7 @@ from nexus.errors import InputError
 from nexus.models import PRICES
 from nexus.pipelines import team
 from nexus.run import run_pipeline
-from tests.fakes import ScriptedOrchestrator, decide, final, scripted, user_text
+from tests.fakes import ScriptedOrchestrator, decide, final, reviewing, scripted, user_text
 
 REQUEST = "How does jumping work?"
 
@@ -28,6 +28,8 @@ def run_team(project, orchestrator, specialists: dict, **inputs):
     queues = {role: list(models) for role, models in specialists.items()}
 
     def model_for(role):
+        if role == "review":
+            return reviewing()  # every batch is reviewed (tests/test_team_review.py)
         return orchestrator if role == "orchestrator" else queues[role].pop(0)
 
     graph = team.build(model_for=model_for).compile()

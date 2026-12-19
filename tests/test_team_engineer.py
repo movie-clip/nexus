@@ -5,7 +5,15 @@ import pytest
 from nexus.errors import InputError
 from nexus.pipelines import team
 from nexus.run import open_runs_db, resume_pipeline, run_pipeline
-from tests.fakes import ScriptedOrchestrator, decide, final, scripted, tool_call, user_text
+from tests.fakes import (
+    ScriptedOrchestrator,
+    decide,
+    final,
+    reviewing,
+    scripted,
+    tool_call,
+    user_text,
+)
 
 ORIGINAL = "class Jump {\r\n    float Speed = 10f;\r\n}\r\n"
 
@@ -29,6 +37,8 @@ def make_graph(orchestrator, engineers):
     queue = list(engineers)
 
     def model_for(role):
+        if role == "review":
+            return reviewing()  # every batch is reviewed (tests/test_team_review.py)
         return orchestrator if role == "orchestrator" else queue.pop(0)
 
     return team.build(model_for=model_for).compile(name="team")
@@ -315,7 +325,9 @@ def test_the_next_engineer_starts_from_the_rejected_batch(project):
     assert message.startswith("Set Speed to 11f.\n\n<earlier_batch>")
     assert 'the user rejected it. Their note: "use 11, not 12"' in message
     assert "It is staged again: /Jump.cs." in message
-    assert result.state["reports"][-1]["brief"] == "Set Speed to 11f."  # the brief as it was sent
+    engineer_report, review_report = result.state["reports"][-2:]
+    assert engineer_report["brief"] == "Set Speed to 11f."  # the brief as it was sent
+    assert review_report["role"] == "review"
     assert result.state["unapplied"] == {}  # used once
 
     result = resume_pipeline("t", {"decision": "approve"}, open_runs_db(), graph=graph)
