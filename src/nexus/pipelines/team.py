@@ -118,6 +118,9 @@ from nexus.state import BaseState
 log = logging.getLogger("nexus.team")
 
 DEFAULT_MAX_ROUNDS = 6
+# The most a request may ask for; --help states both limits.
+MAX_ROUNDS_LIMIT = 10
+BUDGET_LIMIT_USD = 20
 # US dollars one request may spend (the user's choice: $2 on 2026-10-07, $5 on
 # 2026-12-19 with the move to Opus 5.5; a follow-up is a new request,
 # 2026-10-08). Checked before each round, so a request can go over by at most
@@ -467,8 +470,8 @@ class Turn(TypedDict):
 class TeamInput(TypedDict):
     request: str
     project: Annotated[str, AfterValidator(existing_dir)]
-    max_rounds: NotRequired[Annotated[int, Field(ge=0, le=10)]]
-    max_cost_usd: NotRequired[Annotated[float, Field(gt=0, le=20)]]
+    max_rounds: NotRequired[Annotated[int, Field(ge=0, le=MAX_ROUNDS_LIMIT)]]
+    max_cost_usd: NotRequired[Annotated[float, Field(gt=0, le=BUDGET_LIMIT_USD)]]
     # The user's next message to a finished run (nexus.resume --message), sent
     # as new input on its thread; a new run can't start with one.
     follow_up: NotRequired[str]

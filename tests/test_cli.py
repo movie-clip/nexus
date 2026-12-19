@@ -130,6 +130,35 @@ def test_nexus_refuses_bad_arguments(cli, capsys, argv, message):
     assert message in capsys.readouterr().err
 
 
+def test_help_states_the_limits_of_rounds_and_budget(cli, capsys):
+    """Whoever writes the command, a person or the producer skill, can check
+    the flags against --help instead of finding the limits by a refusal."""
+    with pytest.raises(SystemExit) as exit_info:
+        nexus_cli.main(["--help"])
+    assert exit_info.value.code == 0
+    text = " ".join(capsys.readouterr().out.split())
+    assert "(default 6, at most 10)" in text
+    assert "(default 5, at most 20)" in text
+
+
+def test_the_limits_help_states_are_the_ones_enforced(cli, monkeypatch, project, capsys):
+    orch = ScriptedOrchestrator(decide("finish", answer="Hi."), decide("finish", answer="Hi."))
+    use_team(monkeypatch, orch)
+    rounds, budget = team.MAX_ROUNDS_LIMIT, team.BUDGET_LIMIT_USD
+    assert (rounds, budget) == (10, 20)
+    assert run(project, "--max-rounds", str(rounds), "--budget", str(budget)) == 0
+    assert f"<rounds_left>{rounds}</rounds_left>" in user_text(orch.calls[0][1])
+    assert "<budget>spent $0.00 of $20.00; $20.00 left</budget>" in user_text(orch.calls[0][1])
+    for flag, value, field in [
+        ("--max-rounds", rounds + 1, "max_rounds"),
+        ("--budget", budget + 1, "max_cost_usd"),
+    ]:
+        with pytest.raises(SystemExit) as exit_info:
+            run(project, flag, str(value))
+        assert exit_info.value.code == 2
+        assert field in capsys.readouterr().err
+
+
 @pytest.mark.parametrize(
     ("argv", "message"),
     [

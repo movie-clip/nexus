@@ -151,8 +151,8 @@ request -> orchestrator -+- scout ---------------------------------------------+
   needs a plain resume first.
 - Spending is capped three ways:
   - at most `--max-rounds` specialist and tester rounds per request
-    (default 6);
-  - at most `--budget` US dollars per request (default 5), checked before
+    (default 6, at most 10);
+  - at most `--budget` US dollars per request (default 5, at most 20), checked before
     each round, so a request can only go over by the round that crossed it;
   - each specialist gets a number of model calls (scout and reviewer 30,
     engineer 60, the review of a batch 30, `--pipeline ask` 30). On the last

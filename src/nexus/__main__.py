@@ -54,14 +54,17 @@ def main(argv: list[str] | None = None) -> int:
         type=int,
         help=(
             "team only: specialist and tester rounds per request "
-            f"(default {team.DEFAULT_MAX_ROUNDS})"
+            f"(default {team.DEFAULT_MAX_ROUNDS}, at most {team.MAX_ROUNDS_LIMIT})"
         ),
     )
     parser.add_argument(
         "--budget",
         type=float,
         metavar="USD",
-        help=f"team only: US dollars each request may spend (default {team.DEFAULT_BUDGET_USD:g})",
+        help=(
+            "team only: US dollars each request may spend "
+            f"(default {team.DEFAULT_BUDGET_USD:g}, at most {team.BUDGET_LIMIT_USD})"
+        ),
     )
     parser.add_argument("--thread", help="thread id (default: <pipeline>-<timestamp>)")
     parser.add_argument("--json", action="store_true", help="print the full run result as JSON")
