@@ -71,6 +71,7 @@ by a demo; a live run backs it where a test can't reach the real API.
 | After an approved batch the project's `verify` commands run in order without asking, stop at the first failure, and use no rounds; a verify command must run without values from a model | verify tests; config tests | post-F |
 | Each specialist carries only its role's skills, read-only and never part of a batch, and its prompt names only those | skills tests; paid A/B on impact, 2026-10-09 | post-F |
 | The engineer is told that one response's tool calls run at the same time, so it changes each file at most once per response | prompt test; traces of the two real runs of 2026-12-19 (impact and portfolio): no response changed a file twice | post-F |
+| No agent can read, change or find with a search a secrets file, in any folder, in any case and under any name Windows opens it by: `.env`, `.env.*`, `.envrc`, `.netrc`, `.pypirc`, `*.pem`, `*.key`, `*.pfx`, `*.p12`, `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519` (the list beyond `.env` is the user's decision, 2026-12-19). A name that only looks like one (`id_rsa.pub`, `.npmrc`, `app.env`) is an ordinary file, and so is a file in a folder with such a name | secrets-file tests at the path rule, both backends, the ask agent and the engineer, over one shared list (`tests/paths.py`) | 2026-12-19 |
 | `nexus.resume` finds the run's pipeline from any folder | `test_resume_finds_the_pipeline_from_any_folder` | post-F |
 | A mistake in one project's file in `projects/` stops only that project's runs: a run on another project logs it once and goes on. A file that can't say whose it is (not TOML, or a `path` that names no folder) stops a run only when no other file names the project, and then before the first model call | other projects' files tests (`tests/test_commands.py`); `test_another_projects_broken_file_doesnt_stop_this_projects_run` | 2026-12-19 |
 
@@ -79,8 +80,7 @@ by a demo; a live run backs it where a test can't reach the real API.
 List a defect here when one is found, and remove it when its fix and test
 land. Found in the review of 2026-12-18, fixes planned in this order:
 
-- Only `.env` and `.env.*` count as secrets files (not `.envrc` or key files),
-  a project can't name files of its own that agents must not read, and a hard
+- A project can't name files of its own that agents must not read, and a hard
   link to a secrets file under another name reads as an ordinary file.
 
 ## Slice F: the first real task (done)

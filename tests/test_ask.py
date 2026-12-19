@@ -15,7 +15,7 @@ from nexus.models import PRICES, UNKNOWN_PRICE, cost_usd
 from nexus.pipelines import ask
 from nexus.run import run_pipeline
 from tests.fakes import MODEL, final, scripted, tool_call
-from tests.paths import link_folder, spellings
+from tests.paths import SECRET_FILES, link_folder, spellings
 
 
 def run_agent(project, model):
@@ -95,20 +95,35 @@ def test_paths_outside_the_project_are_blocked(project, path):
     assert tool_results(messages)[0].startswith("Error: Path traversal not allowed")
 
 
-@pytest.mark.parametrize("path", ["/.env", "/sub/.env", "/sub/.env.local"])
-def test_env_files_are_unreadable(project, path):
-    sub = project / "sub"
-    sub.mkdir()
-    (sub / ".env").write_text("SECRET=hunter2\n")
-    (sub / ".env.local").write_text("SECRET=hunter2\n")
+@pytest.mark.parametrize("name", SECRET_FILES)
+@pytest.mark.parametrize("folder", ["", "/sub"])
+def test_secrets_files_are_unreadable(project, folder, name):
+    path = f"{folder}/{name}"
+    (project / "sub").mkdir()
+    (project / path.lstrip("/")).write_text("SECRET=hunter2\n")
     messages = run_agent(project, scripted(tool_call("read_file", file_path=path), final("x")))
     assert tool_results(messages)[0] == f"Error: permission denied for read on {path}"
 
 
-def test_env_is_unreadable_under_every_name_windows_opens_it_by(project):
+@pytest.mark.parametrize("name", SECRET_FILES)
+def test_a_search_or_a_listing_never_shows_a_secrets_file(project, name):
+    (project / name).write_text("SECRET=hunter2\n")
+    for call in (
+        tool_call("grep", pattern="hunter2"),
+        tool_call("ls", path="/"),
+        tool_call("glob", pattern="**/*"),
+    ):
+        result = tool_results(run_agent(project, scripted(call, final("x"))))[0]
+        assert "hunter2" not in result
+        assert name not in result, (call.tool_calls[0]["name"], result)
+
+
+@pytest.mark.parametrize("secret", [".env", "server.pem", "id_rsa"])
+def test_a_secrets_file_is_unreadable_under_every_name_windows_opens_it_by(project, secret):
     """`.env::$DATA`, `.env ` and the short name `ENV~1` all open `.env`; a rule
     that only looks at the spelling lets them through."""
-    names = spellings(project / ".env")
+    (project / secret).write_text("SECRET=hunter2\n")
+    names = spellings(project / secret)
     for name in names:
         for call in (
             tool_call("read_file", file_path=f"/{name}"),
@@ -120,7 +135,7 @@ def test_env_is_unreadable_under_every_name_windows_opens_it_by(project):
             assert (
                 "permission denied" in result
                 or "plain path" in result
-                or ("'/.env' is a secrets file" in result)
+                or (f"'/{secret}' is a secrets file" in result)
             ), (name, result)
     if sys.platform == "win32":
         assert len(names) >= 4

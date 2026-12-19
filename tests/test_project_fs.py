@@ -6,7 +6,7 @@ import pytest
 from deepagents.backends.protocol import GlobResult, GrepResult, LsResult
 
 from nexus.project_fs import PathRefused, ProjectFiles, in_git, is_secret, locate, real_root
-from tests.paths import link_folder, short_name, spellings
+from tests.paths import NOT_SECRET_FILES, SECRET_FILES, link_folder, short_name, spellings
 
 
 @pytest.fixture
@@ -105,9 +105,23 @@ def test_env_files_are_secrets(path):
     assert is_secret(path)
 
 
-@pytest.mark.parametrize("path", ["/env", "/.envrc", "/src/app.env", "/.env/lib/site.py", "/"])
-def test_other_names_are_not(path):
+@pytest.mark.parametrize("name", SECRET_FILES)
+def test_a_secrets_file_is_one_in_any_folder_and_in_any_case(name):
+    """Before, only `.env` and `.env.*` were: `.envrc` and key files were read
+    like any other file."""
+    for path in (f"/{name}", f"/sub/dir/{name}", f"/{name.upper()}", f"/sub/{name.title()}"):
+        assert is_secret(path), path
+
+
+@pytest.mark.parametrize("path", ["/.env/lib/site.py", "/server.pem/readme.txt", "/id_rsa/x", "/"])
+def test_a_folder_named_like_a_secrets_file_doesnt_make_its_files_secret(path):
     assert not is_secret(path)
+
+
+@pytest.mark.parametrize("name", NOT_SECRET_FILES)
+def test_other_names_are_not(name):
+    assert not is_secret(f"/{name}")
+    assert not is_secret(f"/src/{name}")
 
 
 @pytest.mark.parametrize("path", ["/.git", "/.git/config", "/.GIT/hooks/x", "/sub/.git/hooks/x"])
@@ -140,17 +154,26 @@ def test_reads_go_through(project):
     assert files.download_files(["/src/Jump.cs"])[0].content == b"class Jump {}\n"
 
 
-def test_a_secrets_file_is_never_read_whatever_it_is_called(project):
+@pytest.mark.parametrize("secret", SECRET_FILES)
+def test_a_secrets_file_is_never_read_whatever_it_is_called(project, secret):
+    (project / secret).write_text("SECRET=hunter2\n")
     files = ProjectFiles(project)
-    for name in [".env", *spellings(project / ".env")]:
+    for name in [secret, *spellings(project / secret)]:
         path = f"/{name}"
         assert files.read(path).file_data is None, name
         assert files.read(path).error, name
         assert files.grep("hunter2", path).matches is None, name
         assert files.download_files([path])[0].content is None, name
         assert files.download_files([path])[0].error in ("permission_denied", "invalid_path")
-    assert files.read("/.env").error == "'/.env' is a secrets file; agents may not open it"
-    assert files.download_files(["/.env"])[0].error == "permission_denied"
+    wanted = f"'/{secret}' is a secrets file; agents may not open it"
+    assert files.read(f"/{secret}").error == wanted
+    assert files.download_files([f"/{secret}"])[0].error == "permission_denied"
+
+
+@pytest.mark.parametrize("name", NOT_SECRET_FILES)
+def test_a_file_that_only_looks_like_a_secrets_file_is_read(project, name):
+    (project / name).write_text("plain\n")
+    assert ProjectFiles(project).read(f"/{name}").error is None
 
 
 @pytest.mark.parametrize("ripgrep", [True, False])
@@ -161,6 +184,8 @@ def test_a_search_of_the_project_never_returns_a_secrets_file(project, monkeypat
         monkeypatch.setattr("deepagents.backends.filesystem._resolve_ripgrep_path", lambda: None)
     files = ProjectFiles(project)
     (project / "notes.txt").write_text("the password is not hunter2\n")
+    for secret in SECRET_FILES:
+        (project / secret).write_text("SECRET=hunter2\n")
     assert paths(files.grep("hunter2")) == ["/notes.txt"]
 
 

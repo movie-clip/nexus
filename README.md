@@ -72,7 +72,7 @@ request -> orchestrator -+- scout -----------------------------------+
   alter endings it can't show. Only UTF-8 text can be changed: for a file in
   another encoding, or a binary file, the engineer gets an error it can report.
   The engineer cannot write inside a `.git` folder, touch
-  `.env` files, name a file outside the project, run commands, or commit. It
+  secrets files, name a file outside the project, run commands, or commit. It
   writes tests only when the request asks for them.
 - **Verify**: after an approved batch is written, the project's `verify` commands (for
   impact: `compile`) run at once, without asking, in order, stopping at the
@@ -144,12 +144,19 @@ request -> orchestrator -+- scout -----------------------------------+
 
 The scout, the reviewer and `--pipeline ask` are **read-only**: they can list,
 read, glob and grep inside `--project` and nothing else. Write tools are not offered, writes are denied
-by permission rules anyway, paths outside the project are blocked, `.env`
+by permission rules anyway, paths outside the project are blocked, secrets
 files are unreadable, and there is no shell. For every agent the real file a
 path means is what counts (`src/nexus/project_fs.py`): another spelling of
 `.env`, a drive path or a link out of the project is refused. One limit: a
-hard link to `.env` under another name reads as an ordinary file. The project's own `AGENTS.md` /
-`CLAUDE.md` are loaded when present.
+hard link to a secrets file under another name reads as an ordinary file. The
+project's own `AGENTS.md` / `CLAUDE.md` are loaded when present.
+
+**Secrets files** are files no agent can read, change, or find with a search,
+in any folder and in any case: `.env`, `.env.*`, `.envrc`, `.netrc`,
+`.pypirc`, `*.pem`, `*.key`, `*.pfx`, `*.p12`, and SSH private keys by their
+usual names (`id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519`). The `.env` names
+are the ones the Deep Agents and Claude Code docs deny in their examples; the
+rest is nexus's own list.
 
 LangGraph and Deep Agents are free and open source; the Claude API calls are
 billed per token to your key. Install [ripgrep](https://github.com/BurntSushi/ripgrep)

@@ -157,6 +157,9 @@ def test_diff_marks_new_and_deleted_files():
         (("write_file", "/.git/config"), "Error: permission denied for write on /.git/config"),
         (("write_file", "/sub/.env"), "Error: permission denied for write on /sub/.env"),
         (("read_file", "/.env"), "Error: permission denied for read on /.env"),
+        (("write_file", "/deploy.key"), "Error: permission denied for write on /deploy.key"),
+        (("write_file", "/sub/.envrc"), "Error: permission denied for write on /sub/.envrc"),
+        (("read_file", "/sub/id_rsa"), "Error: permission denied for read on /sub/id_rsa"),
         (("write_file", "/../escape.txt"), "Error: Path traversal not allowed: /../escape.txt"),
         (
             ("write_file", "/sub/.git/hooks/pre-commit"),
@@ -186,6 +189,8 @@ def test_engineer_tool_limits(project, tmp_path, call, error):
 
     (project / ".git").mkdir()
     (project / ".env").write_text("K=1")
+    (project / "sub").mkdir()
+    (project / "sub" / "id_rsa").write_text("K=1")
     name, path = call
     args = {"file_path": path} | ({"content": "x"} if name == "write_file" else {})
     agent, backend = staged_engineer(

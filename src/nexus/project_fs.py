@@ -12,7 +12,9 @@ So nexus decides on the real file:
   refuses it when that file is outside the project. It returns the file and
   its one canonical virtual path.
 * ``is_secret`` and ``in_git`` judge that canonical path, so they hold for
-  every spelling.
+  every spelling. A secrets file is one named ``.env``, ``.env.*``, ``.envrc``,
+  ``.netrc``, ``.pypirc``, ``*.pem``, ``*.key``, ``*.pfx``, ``*.p12`` or an SSH
+  private key's usual name (``id_rsa`` and the like).
 
 ``ProjectFiles`` is a read-only Deep Agents backend built on them: the scout,
 the reviewer and the ask agent read the project through it, and so does the
@@ -83,10 +85,32 @@ def locate(root: Path, virtual: str) -> tuple[Path, str]:
     return real, "/" + real.relative_to(root).as_posix()
 
 
+# Secrets files, by the file's own name: in any folder, in any case. ``.env``
+# and ``.env.*`` are what the Deep Agents and Claude Code docs deny in their
+# examples. The rest is nexus's own list (the user's decision, 2026-12-19):
+# files that hold a shell's or a tool's tokens, and private keys.
+SECRET_NAMES = frozenset(
+    {".env", ".envrc", ".netrc", ".pypirc", "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"}
+)
+SECRET_PREFIXES = (".env.",)
+SECRET_SUFFIXES = (".pem", ".key", ".pfx", ".p12")
+
+# The same list as glob patterns for Deep Agents' permission rules, which run
+# first, on the path as the agent wrote it (``nexus.agents``).
+SECRET_GLOBS = [
+    *(f"/**/{name}" for name in sorted(SECRET_NAMES)),
+    *(f"/**/{prefix}*" for prefix in SECRET_PREFIXES),
+    *(f"/**/*{suffix}" for suffix in SECRET_SUFFIXES),
+]
+
+
 def is_secret(virtual: str) -> bool:
-    """A secrets file: ``.env`` or ``.env.<anything>``, in any folder, in any case."""
+    """A secrets file: its name is in the list above. A folder with such a name
+    doesn't make the files in it secret."""
     name = PurePosixPath(virtual).name.casefold()
-    return name == ".env" or name.startswith(".env.")
+    return (
+        name in SECRET_NAMES or name.startswith(SECRET_PREFIXES) or name.endswith(SECRET_SUFFIXES)
+    )
 
 
 def in_git(virtual: str) -> bool:

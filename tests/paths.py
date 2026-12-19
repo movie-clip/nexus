@@ -4,6 +4,36 @@ import os
 import sys
 from pathlib import Path
 
+# A file of each kind agents may never open (the user's list, 2026-12-19), and
+# names that only look like one.
+SECRET_FILES = [
+    ".env",
+    ".env.local",
+    ".envrc",
+    ".netrc",
+    ".pypirc",
+    "server.pem",
+    "deploy.key",
+    "cert.pfx",
+    "cert.p12",
+    "id_rsa",
+    "id_dsa",
+    "id_ecdsa",
+    "id_ed25519",
+]
+NOT_SECRET_FILES = [
+    "env",
+    "app.env",
+    ".environment",
+    ".npmrc",
+    "id_rsa.pub",
+    "server.pem.txt",
+    "pem",
+    "key",
+    "monkey",
+    "keys.md",
+]
+
 
 def short_name(path: Path) -> str | None:
     """The file's Windows 8.3 name (``ENV~1`` for ``.env``), or None where it has none."""

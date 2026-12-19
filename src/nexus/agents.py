@@ -23,7 +23,7 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import HumanMessage, ToolMessage
 
 from nexus.models import cost_usd
-from nexus.project_fs import ProjectFiles
+from nexus.project_fs import SECRET_GLOBS, ProjectFiles
 from nexus.staging import StagedBackend
 
 log = logging.getLogger("nexus.agents")
@@ -100,7 +100,7 @@ READ_ONLY_PERMISSIONS = [
     FilesystemPermission(operations=["write"], paths=["/**"], mode="deny"),
 ]
 NO_SECRETS_PERMISSIONS = [
-    FilesystemPermission(operations=["read"], paths=["/**/.env", "/**/.env.*"], mode="deny"),
+    FilesystemPermission(operations=["read"], paths=SECRET_GLOBS, mode="deny"),
 ]
 
 
@@ -216,7 +216,8 @@ def read_only_agent(
       anyway;
     * it can't start sub-subagents (Deep Agents' ``task`` helper is taken away);
     * there is no shell tool (Deep Agents only adds one for sandbox backends);
-    * ``.env`` files are unreadable, under any name that opens them;
+    * secrets files (``nexus.project_fs.is_secret``: ``.env``, key files) are
+      unreadable, under any name that opens them;
     * Deep Agents' own files stay in memory (``SCRATCH``);
     * ``skills``, a shelf from ``skill_shelf``, is shown at ``SKILLS_MOUNT``;
     * its steps are not saved with the run (``NO_SAVED_STEPS``): after a
@@ -238,7 +239,7 @@ def read_only_agent(
 ENGINEER_PERMISSIONS = [
     # Any .git folder: the project's own and those of repositories inside it.
     FilesystemPermission(operations=["write"], paths=["/**/.git/**"], mode="deny"),
-    FilesystemPermission(operations=["write"], paths=["/**/.env", "/**/.env.*"], mode="deny"),
+    FilesystemPermission(operations=["write"], paths=SECRET_GLOBS, mode="deny"),
     FilesystemPermission(operations=["write"], paths=[f"{SKILLS_MOUNT}**"], mode="deny"),
 ]
 
@@ -256,9 +257,9 @@ def staged_engineer(
 
     Its writes land in ``staging_dir`` (see ``nexus.staging``), never in the
     project; the caller collects them as one batch with ``backend.changes()``.
-    It cannot write inside a ``.git`` folder or to ``.env`` files, cannot read
-    ``.env`` files, and cannot name a file outside the project, under any
-    spelling (the backend judges the real file: ``nexus.project_fs``). It has
+    It cannot write inside a ``.git`` folder, cannot read or write secrets
+    files (``.env``, key files), and cannot name a file outside the project,
+    under any spelling (the backend judges the real file: ``nexus.project_fs``). It has
     no shell, and can't start sub-subagents. Deep Agents' own files stay in memory
     (``SCRATCH``), so they never join the batch. ``skills``, a shelf from
     ``skill_shelf``, is shown at ``SKILLS_MOUNT``, read-only and outside the

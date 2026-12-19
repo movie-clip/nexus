@@ -4,7 +4,7 @@ import pytest
 
 from nexus.project_fs import PathRefused
 from nexus.staging import Change, StagedBackend, apply_changes
-from tests.paths import link_folder, spellings
+from tests.paths import NOT_SECRET_FILES, SECRET_FILES, link_folder, spellings
 
 CRLF_FILE = "class A {\r\n    int x = 1;\r\n}\r\n"
 
@@ -420,6 +420,7 @@ def test_secrets_and_git_cannot_be_changed_under_any_name(guarded, backend):
     paths += [f"/{name}/hooks/pre-commit" for name in git_names]
     paths += [f"/{name}/config" for name in git_names]
     paths += ["/sub/.git/hooks/pre-commit", "/sub/.env", "/sub/.env.local"]
+    paths += [f"/{name}" for name in SECRET_FILES] + [f"/sub/{name}" for name in SECRET_FILES]
     for path in paths:
         assert backend.write(path, "x\n").error, path
         assert backend.edit(path, "original", "x").error, path
@@ -436,16 +437,20 @@ def test_secrets_and_git_cannot_be_changed_under_any_name(guarded, backend):
     )
 
 
-def test_a_secrets_file_cannot_be_read_under_any_name(guarded, backend):
-    for name in [".env", *spellings(guarded / ".env")]:
+@pytest.mark.parametrize("secret", SECRET_FILES)
+def test_a_secrets_file_cannot_be_read_under_any_name(guarded, backend, secret):
+    (guarded / secret).write_bytes(b"KEY=original\n")
+    for name in [secret, *spellings(guarded / secret)]:
         assert backend.read(f"/{name}").file_data is None, name
         assert backend.download_files([f"/{name}"])[0].content is None, name
 
 
 def test_names_that_only_look_guarded_can_be_changed(guarded, backend):
-    for path in ["/.gitignore", "/.github/ci.yml", "/.envrc", "/src/app.env"]:
+    looks_guarded = ["/.gitignore", "/.github/ci.yml", "/src/app.env"]
+    looks_guarded += [f"/{name}" for name in NOT_SECRET_FILES]
+    for path in looks_guarded:
         assert backend.write(path, "x\n").error is None, path
-    assert len(backend.changes()) == 4
+    assert len(backend.changes()) == len(looks_guarded)
 
 
 def test_a_link_out_of_the_project_cannot_be_written_through(project, backend, tmp_path):
