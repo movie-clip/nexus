@@ -1,0 +1,10 @@
+{
+  "permissions": {
+    "ask": [
+      "Bash(* -m nexus *)",
+      "Bash(* -m nexus.resume *)",
+      "PowerShell(* -m nexus *)",
+      "PowerShell(* -m nexus.resume *)"
+    ]
+  }
+}
