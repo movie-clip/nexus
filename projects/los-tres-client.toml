@@ -1,0 +1,77 @@
+# Commands nexus's tester may run on C:\projects\investments\los-tres\client. Nothing else can run.
+# The format: src/nexus/commands.py.
+#
+# These are the project's own checks (its CLAUDE.md, "Commands"), called through
+# the project's npm scripts so nexus checks what the project's gate checks. Not
+# offered, on purpose: `npm run check` and `npm run gate` (they start Docker
+# services), the Playwright e2e tests (they build and start a Compose project),
+# and everything that writes to the development database or the stack (migrate,
+# seed, import-feeds, create-admin, enrol-admin, build, stack:up).
+#
+# nexus does no git. The project works with one branch per issue, so check the
+# branch out before a change request: an approved batch is written to whatever
+# is checked out.
+
+path = "C:/projects/investments/los-tres/client"
+
+# Files no agent may open, list or search. What an agent reads goes to the
+# model's API and into the traces. The format: README, "Private files".
+#   - collected-files, catalogue-files: feed files placed by hand or made by the
+#     owner's local-only collector; the project's own rule keeps them on this
+#     machine (its CLAUDE.md, "Non-negotiable guardrails").
+#   - agentic/runs: another tool's run records (thousands of git-ignored files).
+# node_modules is left readable: the project's AGENTS.md sends agents to the
+# Next.js docs in node_modules/next/dist/docs.
+private = [
+    "collected-files",
+    "catalogue-files",
+    "agentic/runs",
+]
+
+# Run in order, without asking, after every approved engineer batch. Both need
+# nothing running, write no tracked file and give the same result when run
+# twice, which the undo after a failed check relies on (README, "Verify").
+verify = ["typecheck", "lint"]
+
+[commands.typecheck]
+description = """Type-check the app and its CLI with `npm run typecheck` (`tsc --noEmit`, \
+then the CLI's tsconfig; about 5 seconds). The fast check after any change to a .ts or \
+.tsx file. Catches type errors only: it runs no tests and builds nothing."""
+run = ["npm", "run", "typecheck"]
+timeout = 300
+approval = "auto"  # it only checks: git reports no file changed after it
+
+[commands.lint]
+description = """Lint the whole project with `npm run lint` (ESLint, about 15 seconds). \
+Catches what the project's rules forbid, such as unused imports; it fixes nothing."""
+run = ["npm", "run", "lint"]
+timeout = 300
+approval = "auto"  # it only checks: git reports no file changed after it
+
+[commands.unit-tests]
+description = """Run the unit tests with Vitest (146 test files under tests/unit, about \
+15 seconds; no database needed). Use it after a change to code a unit test covers, or \
+when the request asks for unit tests to be run. Give `file` to run one test file or \
+folder; leave it out to run them all."""
+run = ["npx", "vitest", "run", "--project", "unit", ["{file}"]]
+timeout = 600
+approval = "ask"
+
+[commands.unit-tests.params]
+file = { pattern = "tests/unit/[A-Za-z0-9_-]+([./][A-Za-z0-9_-]+)*", description = "A test file or folder under tests/unit, e.g. tests/unit/best-price.test.ts." }
+
+# Not yet run through nexus (2026-12-19). It needs the project's database
+# service running (`npm run db:up`, Docker), which you start yourself; its setup
+# drops and rebuilds the project's own test databases, never the development one.
+[commands.integration-tests]
+description = """Run the integration tests with Vitest (110 test files under \
+tests/integration). They need the project's database service running, which only the \
+user can start; if it is not, the run fails with a connection error, and that is not a \
+defect in the change. Use it when the request asks for integration tests to be run. \
+Give `file` to run one test file or folder; leave it out to run them all."""
+run = ["npx", "vitest", "run", "--project", "integration", ["{file}"]]
+timeout = 900
+approval = "ask"
+
+[commands.integration-tests.params]
+file = { pattern = "tests/integration/[A-Za-z0-9_-]+([./][A-Za-z0-9_-]+)*", description = "A test file or folder under tests/integration, e.g. tests/integration/admin-guard.test.ts." }

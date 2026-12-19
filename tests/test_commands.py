@@ -193,6 +193,45 @@ def test_the_portfolio_config_is_valid():
         assert not re.fullmatch(file, bad)
 
 
+def test_the_los_tres_client_config_is_valid():
+    from nexus.run import NEXUS_ROOT
+
+    config = commands.load_config(NEXUS_ROOT / "projects" / "los-tres-client.toml")
+    assert config.path == "C:/projects/investments/los-tres/client"
+    # The user's choice (2026-12-19): the two checks that need nothing run after
+    # every approved change; the test suites pause for an OK.
+    assert config.verify == ["typecheck", "lint"]
+    assert {name: spec.approval for name, spec in config.commands.items()} == {
+        "typecheck": "auto",
+        "lint": "auto",
+        "unit-tests": "ask",
+        "integration-tests": "ask",
+    }
+    # The project's own scripts, so nexus checks what the project's gate checks.
+    assert config.commands["typecheck"].all_steps == [["npm", "run", "typecheck"]]
+    assert config.commands["lint"].all_steps == [["npm", "run", "lint"]]
+    # Data that must stay on this machine, and another tool's run records. Not
+    # node_modules: the project's AGENTS.md sends agents to the Next.js docs there.
+    assert config.private == ["collected-files", "catalogue-files", "agentic/runs"]
+    for name, folder in (("unit-tests", "tests/unit"), ("integration-tests", "tests/integration")):
+        spec = config.commands[name]
+        assert spec.all_steps[0][:5] == ["npx", "vitest", "run", "--project", name.split("-")[0]]
+        pattern = spec.params["file"].pattern
+        for ok in [f"{folder}/best-price.test.ts", f"{folder}/feeds", f"{folder}/a_b/c-d.test.ts"]:
+            assert re.fullmatch(pattern, ok), ok
+        for bad in [
+            "--watch",
+            "-u",
+            "src/server/x.ts",
+            f"{folder}/../../x.test.ts",
+            f"{folder}/a b",
+            f"{folder}/a;b",
+            f"{folder}/",
+            folder,
+        ]:
+            assert not re.fullmatch(pattern, bad), bad
+
+
 def test_verify_is_empty_unless_listed(config):
     assert config.verify == []
 
