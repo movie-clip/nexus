@@ -6,7 +6,7 @@ import pytest
 
 from nexus.pipelines import team
 from nexus.run import open_runs_db, resume_pipeline, run_pipeline
-from tests.fakes import ScriptedOrchestrator, decide, final, scripted, tool_call
+from tests.fakes import ScriptedOrchestrator, decide, final, scripted, tool_call, user_text
 from tests.test_commands import FAKE_TOOL, write_config
 
 CONFIG = """\
@@ -53,7 +53,7 @@ def start(project, graph, **extra):
 def test_orchestrator_sees_the_configured_commands(project, tmp_path):
     orch = ScriptedOrchestrator(decide("finish", answer="a"))
     start(project, make_graph(tmp_path, orch))
-    message = orch.calls[0][1][1][1]
+    message = user_text(orch.calls[0][1])
     assert "<commands>\n- build: Fast compile check." in message
     assert "mode (must match 'ok|fail', default 'ok')" in message
 
@@ -116,7 +116,7 @@ def test_rejected_command_does_not_run(project, tmp_path):
         "brief": "Run this command?",
         "report": "The user rejected running tests; it did not run. Their note: the editor is open",
     }
-    assert "The user rejected running tests" in orch.calls[-1][1][1][1]
+    assert "The user rejected running tests" in user_text(orch.calls[-1][1])
 
 
 @pytest.mark.parametrize(
@@ -142,7 +142,7 @@ def test_project_without_config_has_no_commands(tmp_path):
     bare.mkdir()
     orch = ScriptedOrchestrator(decide("tester", command="build"), decide("finish", answer="a"))
     result = start(bare, make_graph(tmp_path, orch))
-    assert "<commands>\nNo commands are configured" in orch.calls[0][1][1][1]
+    assert "<commands>\nNo commands are configured" in user_text(orch.calls[0][1])
     assert result.state["reports"][0]["report"] == (
         "Not run: no commands are configured for this project."
     )
@@ -174,7 +174,7 @@ def test_command_rejections_do_not_use_up_rounds(project, tmp_path):
     graph = make_graph(tmp_path, orch)
     start(project, graph, max_rounds=1)
     resume_pipeline("t", {"decision": "reject"}, open_runs_db(), graph=graph)
-    assert "<rounds_left>1</rounds_left>" in orch.calls[-1][1][1][1]
+    assert "<rounds_left>1</rounds_left>" in user_text(orch.calls[-1][1])
 
 
 def test_cli_prints_the_command_to_approve(project, tmp_path, capsys):
@@ -234,7 +234,7 @@ def test_an_approved_batch_is_verified_without_asking(project, tmp_path):
     assert "Command: build" in build["report"] and "Result: succeeded" in build["report"]
     assert "Command: tests" in tests["report"]
     assert (project / "tracked.txt").exists()  # ran without a pause
-    assert "Run automatically after the approved change: tests" in orch.calls[-1][1][1][1]
+    assert "Run automatically after the approved change: tests" in user_text(orch.calls[-1][1])
 
 
 def test_a_batch_that_was_not_applied_is_not_verified(project, tmp_path):
@@ -279,14 +279,15 @@ def test_verify_does_not_use_up_rounds(project, tmp_path):
     with_verify(tmp_path, project, '["build"]')
     orch = ScriptedOrchestrator(decide("engineer", brief="b"), decide("finish", answer="a"))
     change_and_approve(project, tmp_path, orch, max_rounds=2)
-    assert "<rounds_left>1</rounds_left>" in orch.calls[-1][1][1][1]  # only the engineer counted
+    # Only the engineer counted.
+    assert "<rounds_left>1</rounds_left>" in user_text(orch.calls[-1][1])
 
 
 def test_the_orchestrator_is_told_what_runs_automatically(project, tmp_path):
     with_verify(tmp_path, project, '["build"]')
     orch = ScriptedOrchestrator(decide("finish", answer="a"))
     start(project, make_graph(tmp_path, orch))
-    assert "Run automatically after each approved change: build" in orch.calls[0][1][1][1]
+    assert "Run automatically after each approved change: build" in user_text(orch.calls[0][1])
 
 
 def test_a_verify_command_that_cannot_start_is_reported(project, tmp_path, monkeypatch):

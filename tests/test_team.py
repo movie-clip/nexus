@@ -11,7 +11,7 @@ from nexus.errors import InputError
 from nexus.models import PRICES
 from nexus.pipelines import team
 from nexus.run import run_pipeline
-from tests.fakes import ScriptedOrchestrator, decide, final, scripted
+from tests.fakes import ScriptedOrchestrator, decide, final, scripted, user_text
 
 REQUEST = "How does jumping work?"
 
@@ -32,11 +32,6 @@ def run_team(project, orchestrator, specialists: dict, **inputs):
 
     graph = team.build(model_for=model_for).compile()
     return run_pipeline(graph, "t", {"request": REQUEST, "project": str(project), **inputs})
-
-
-def user_text(messages) -> str:
-    """The orchestrator's user message, from (role, text) tuples."""
-    return next(text for role, text in messages if role == "user")
 
 
 # --- routing ------------------------------------------------------------------

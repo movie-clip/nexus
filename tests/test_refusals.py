@@ -16,7 +16,7 @@ from langchain_core.exceptions import ModelRefusalError
 from nexus.agents import StepLimit, read_only_agent, run_agent
 from nexus.pipelines import team
 from nexus.run import open_runs_db, run_pipeline
-from tests.fakes import REFUSAL, ScriptedOrchestrator, api_reply, claude_replying, decide
+from tests.fakes import REFUSAL, ScriptedOrchestrator, api_reply, claude_replying, decide, user_text
 
 DECLINED = "(The model declined to continue (refusal: cyber); this report is incomplete.)"
 INPUT_PRICE = 2.00 / 1_000_000  # Sonnet 5.5, US dollars per input token
@@ -95,7 +95,7 @@ def test_the_run_goes_on_after_a_specialist_is_declined(project):
     result = team_run(project, orch, claude_replying(REFUSAL))
     assert result.status == "completed"
     assert result.state["reports"][0]["report"] == DECLINED
-    assert DECLINED in orch.calls[1][1][1][1]  # the orchestrator is told
+    assert DECLINED in user_text(orch.calls[1][1])  # the orchestrator is told
 
 
 def test_an_engineer_declined_partway_offers_what_it_staged_and_says_so(project):

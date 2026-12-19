@@ -11,7 +11,7 @@ from langchain_core.runnables import RunnableLambda
 from nexus import __main__ as nexus_cli
 from nexus import resume as resume_cli
 from nexus.pipelines import team
-from tests.fakes import ScriptedOrchestrator, decide
+from tests.fakes import ScriptedOrchestrator, decide, user_text
 from tests.test_team_engineer import ORIGINAL, engineer_that_edits, make_graph
 
 
@@ -70,7 +70,7 @@ def test_reject_passes_the_note_on_and_writes_nothing(cli, monkeypatch, project,
 
     code = resume_cli.main(["--thread", "t", "--decision", "reject", "--note", "use 11f"])
     assert code == 0
-    assert "Their note: use 11f" in orch.calls[-1][1][1][1]
+    assert "Their note: use 11f" in user_text(orch.calls[-1][1])
     assert (project / "Jump.cs").read_bytes() == ORIGINAL.encode()
 
 
@@ -98,7 +98,7 @@ def test_a_message_continues_a_completed_run(cli, monkeypatch, project, capsys):
     out = capsys.readouterr()
     assert out.out.strip() == "Raised."
     assert 'Reply: python -m nexus.resume --thread t --message "..."' in out.err
-    assert "<request>\nGo with the plan.\n</request>" in orch.calls[-1][1][1][1]
+    assert "<request>\nGo with the plan.\n</request>" in user_text(orch.calls[-1][1])
 
 
 def test_json_prints_the_whole_result(cli, monkeypatch, project, capsys):
@@ -151,7 +151,7 @@ def test_budget_flag_reaches_the_orchestrator(cli, monkeypatch, project):
     orch = ScriptedOrchestrator(decide("finish", answer="Hi."))
     use_team(monkeypatch, orch)
     assert run(project, "--budget", "0.5") == 0
-    assert "<budget>spent $0.00 of $0.50; $0.50 left</budget>" in orch.calls[0][1][1][1]
+    assert "<budget>spent $0.00 of $0.50; $0.50 left</budget>" in user_text(orch.calls[0][1])
 
 
 def test_a_failed_run_shows_what_the_attempt_spent(cli, monkeypatch, project, capsys):

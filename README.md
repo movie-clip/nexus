@@ -41,7 +41,12 @@ request -> orchestrator -+- scout -----------------------------------+
   reviewer or engineer) a self-contained brief, have the tester run a
   command, or finish with the answer. Its choice is JSON enforced
   by the API's structured output; LangGraph routes on it in plain code, and
-  each decision and its reason is logged.
+  each decision and its reason is logged. Its message is laid out for
+  Anthropic's prompt caching: what the next round sends again (the request,
+  the commands, the reports so far) comes first and ends in a cache mark, and
+  the rounds and budget left come after it. A round that starts within 5
+  minutes of the one before pays a twentieth of the input price for what it
+  reuses.
 - The **scout** finds what is actually in the repo; the **reviewer** checks a
   draft, claims, or an applied change against the code. Each sees only its brief.
 - The **engineer** changes the project, but only through staging: its edits

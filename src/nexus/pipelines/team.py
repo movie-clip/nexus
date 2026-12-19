@@ -59,7 +59,7 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from operator import add
 from pathlib import Path
-from typing import Annotated, Literal, NotRequired, TypedDict
+from typing import Annotated, Any, Literal, NotRequired, TypedDict
 
 from langchain_core.callbacks import get_usage_metadata_callback
 from langchain_core.language_models import BaseChatModel
@@ -453,7 +453,28 @@ class Limits:
         return self.rounds_left > 0 and self.money_left > 0
 
 
-def orchestrator_message(state: TeamState, limits: Limits, commands_text: str) -> str:
+# Anthropic's prompt caching: a request reuses, at a fraction of the input
+# price, whatever an earlier request marked, if that reappears unchanged at the
+# start of its own prompt. The mark is the explicit kind, at the end of what
+# the next round sends again; the automatic kind would mark the end of the
+# message, which changes every round. Entries live 5 minutes, the default: in
+# the traced runs up to 2026-12-19, 23 of 25 rounds began within 5 minutes of
+# the round before, and the 1-hour kind costs more to write.
+CACHE_MARK = {"type": "ephemeral"}
+
+# A message's content as LangChain takes it: one text, or content blocks.
+Content = str | list[str | dict[str, Any]]
+
+
+def orchestrator_message(state: TeamState, limits: Limits, commands_text: str) -> Content:
+    """The orchestrator's user message: text blocks that, joined, are the one
+    text it reads, laid out so each round reuses the round before from the cache.
+
+    The blocks are in order of how long they stay the same: the request and the
+    commands, then one block a report (reports are only ever added), and last
+    what changes every round, the limits. The mark goes on the last block the
+    next round will send again.
+    """
     parts = []
     turns = state.get("turns", [])
     if turns:
@@ -467,31 +488,37 @@ def orchestrator_message(state: TeamState, limits: Limits, commands_text: str) -
     parts += [
         f"<request>\n{state['request']}\n</request>",
         f"<commands>\n{commands_text}\n</commands>",
+        "<reports>",
+    ]
+    texts = ["\n\n".join(parts)]
+    reports = state.get("reports", [])
+    for i, r in enumerate(reports, 1):
+        # After a follow-up, each report names the request it was for.
+        tag = f' turn="{1 + sum(t["reports_at_end"] < i for t in turns)}"' if turns else ""
+        texts.append(
+            f'\n\n<report n="{i}" role="{r["role"]}"{tag}>\n'
+            f"<brief>\n{r['brief']}\n</brief>\n<result>\n{r['report']}\n</result>\n</report>"
+        )
+    content: list[dict[str, Any]] = [{"type": "text", "text": text} for text in texts]
+    # A forced finish isn't marked: its answer format differs, which discards
+    # the cache, and no round follows it to reuse what a mark would write.
+    if limits.can_dispatch:
+        content[-1]["cache_control"] = dict(CACHE_MARK)
+
+    changing = [
+        "\n\n</reports>" if reports else "none yet</reports>",
         f"<rounds_left>{limits.rounds_left}</rounds_left>",
         f"<budget>spent ${limits.spent_usd:.2f} of ${limits.budget_usd:.2f}; "
         f"${limits.money_left:.2f} left</budget>",
     ]
-    reports = state.get("reports", [])
-    if reports:
-        parts.append("<reports>")
-        for i, r in enumerate(reports, 1):
-            # After a follow-up, each report names the request it was for.
-            tag = f' turn="{1 + sum(t["reports_at_end"] < i for t in turns)}"' if turns else ""
-            parts.append(
-                f'<report n="{i}" role="{r["role"]}"{tag}>\n'
-                f"<brief>\n{r['brief']}\n</brief>\n<result>\n{r['report']}\n</result>\n</report>"
-            )
-        parts.append("</reports>")
-    else:
-        parts.append("<reports>none yet</reports>")
     if limits.rounds_left == 0:
-        parts.append("No rounds are left: finish now with the best answer the reports support.")
+        changing.append("No rounds are left: finish now with the best answer the reports support.")
     elif limits.money_left <= 0:
-        parts.append(
+        changing.append(
             "The budget is spent: finish now with the best answer the reports support, "
             "and say what is still unchecked."
         )
-    return "\n\n".join(parts)
+    return [*content, {"type": "text", "text": "\n\n".join(changing)}]
 
 
 def earlier_batch_note(note: str, staged: list[str], skipped: list[str]) -> str:
@@ -559,7 +586,7 @@ def build(
         schema = Decision if limits.can_dispatch else FinalDecision
         model = model_for("orchestrator").with_structured_output(schema, method="json_schema")
         config = commands.find_config(state["project"], projects_dir)
-        messages = [
+        messages: list[tuple[str, Content]] = [
             ("system", ORCHESTRATOR.prompt),
             ("user", orchestrator_message(state, limits, commands.describe(config))),
         ]

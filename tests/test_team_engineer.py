@@ -5,7 +5,7 @@ import pytest
 from nexus.errors import InputError
 from nexus.pipelines import team
 from nexus.run import open_runs_db, resume_pipeline, run_pipeline
-from tests.fakes import ScriptedOrchestrator, decide, final, scripted, tool_call
+from tests.fakes import ScriptedOrchestrator, decide, final, scripted, tool_call, user_text
 
 ORIGINAL = "class Jump {\r\n    float Speed = 10f;\r\n}\r\n"
 
@@ -71,7 +71,7 @@ def test_approve_applies_the_batch_and_keeps_crlf(project):
     assert user["report"] == "The user approved the batch. Applied: /Jump.cs."
     assert result.state["pending"] == []
     # The orchestrator heard the outcome before finishing.
-    assert "The user approved the batch" in orch.calls[-1][1][1][1]
+    assert "The user approved the batch" in user_text(orch.calls[-1][1])
 
 
 def test_reject_writes_nothing_and_passes_the_note_on(project):
@@ -124,7 +124,7 @@ def test_approval_outcomes_do_not_use_up_rounds(project):
     )
     resume_pipeline("t", {"decision": "approve"}, open_runs_db(), graph=graph)
     # 1 engineer round used; the "user" report doesn't count, so 1 round is left.
-    assert "<rounds_left>1</rounds_left>" in orch.calls[-1][1][1][1]
+    assert "<rounds_left>1</rounds_left>" in user_text(orch.calls[-1][1])
     assert orch.calls[-1][0] is team.Decision
 
 

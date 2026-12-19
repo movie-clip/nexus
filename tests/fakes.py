@@ -14,16 +14,18 @@ from nexus.models import make_model
 MODEL = "claude-opus-5-5"
 
 
-def claude_replying(*bodies: dict) -> ChatAnthropic:
+def claude_replying(*bodies: dict, sent: list[dict] | None = None) -> ChatAnthropic:
     """nexus's real Claude client over a fake HTTP connection: each call gets
     the next Messages API response body. For behaviour that depends on how the
-    libraries read a real response, which a scripted message can't show.
-    The requests it sent are in ``.sent`` on the returned model's client.
+    libraries read a real response, or on what they send, which a scripted
+    message can't show. Each request body it sends is added to ``sent``.
     """
     replies = list(bodies)
 
     def respond(request: httpx2.Request) -> httpx2.Response:
-        json.loads(request.content)  # a real request body, or this raises
+        body = json.loads(request.content)  # a real request body, or this raises
+        if sent is not None:
+            sent.append(body)
         return httpx2.Response(200, json=replies.pop(0))
 
     client = anthropic.DefaultHttpxClient(transport=httpx2.MockTransport(respond))
@@ -138,6 +140,13 @@ class ScriptedOrchestrator:
             return schema(**self.decisions.pop(0))
 
         return RunnableLambda(respond)
+
+
+def user_text(messages) -> str:
+    """The orchestrator's user message as the one text the model reads: the
+    text blocks of its first user message, joined."""
+    content = next(content for role, content in messages if role == "user")
+    return "".join(block["text"] for block in content)
 
 
 def decide(

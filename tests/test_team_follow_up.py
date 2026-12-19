@@ -5,8 +5,7 @@ import pytest
 from nexus.models import PRICES
 from nexus.pipelines import team
 from nexus.run import open_runs_db, resume_pipeline, run_pipeline
-from tests.fakes import ScriptedOrchestrator, decide, final, scripted, tool_call
-from tests.test_team import user_text
+from tests.fakes import ScriptedOrchestrator, decide, final, scripted, tool_call, user_text
 from tests.test_team_engineer import ORIGINAL, engineer_that_edits
 
 REQUEST = "Review Jump.cs and plan the fixes first."
