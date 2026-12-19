@@ -96,14 +96,37 @@ def test_a_rejected_batch_ends_with_its_request(project):
     decision = {"decision": "reject", "note": "leave the speed alone"}
     result = resume_pipeline("t", decision, open_runs_db(), graph=graph)
     assert result.status == "completed"
-    assert result.state["rejected"]["note"] == "leave the speed alone"  # kept while it may be used
+    assert result.state["unapplied"]["note"] == "leave the speed alone"  # kept while it may be used
 
     result = follow_up(graph, "Add a README to the project.")
     assert result.status == "waiting"
     assert result.waiting_for["files"] == ["/README.md"]
     assert "Jump.cs" not in result.waiting_for["diff"]
     assert "<earlier_batch>" not in writes_a_readme.seen_prompts[0][-1].text
-    assert result.state["rejected"] == {}
+    assert result.state["unapplied"] == {}
+
+
+def test_an_approved_batch_that_was_not_applied_ends_with_its_request_too(project):
+    orch = ScriptedOrchestrator(
+        decide("engineer", brief="Set Speed to 12f in /Jump.cs."),
+        decide("finish", answer="Stopped: Jump.cs changed while you were deciding."),
+        decide("engineer", brief="Add a README."),
+    )
+    writes_a_readme = scripted(
+        tool_call("write_file", file_path="/README.md", content="# Game\n"),
+        final("Added README.md."),
+    )
+    graph = make_graph(orch, {"engineer": [engineer_that_edits(), writes_a_readme]})
+    start(project, graph)
+    (project / "Jump.cs").write_text("edited by hand\n")
+    result = resume_pipeline("t", {"decision": "approve"}, open_runs_db(), graph=graph)
+    assert result.status == "completed"
+    assert result.state["unapplied"]["approved"] is True  # kept while it may be used
+
+    result = follow_up(graph, "Add a README to the project.")
+    assert result.waiting_for["files"] == ["/README.md"]
+    assert "<earlier_batch>" not in writes_a_readme.seen_prompts[0][-1].text
+    assert result.state["unapplied"] == {}
 
 
 def test_every_turn_is_kept_in_order(project):

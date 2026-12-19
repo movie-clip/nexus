@@ -35,9 +35,10 @@ The engineer's writes are staged (``nexus.staging``): when it is done, the run
 pauses at ``approve`` and shows the whole batch as one diff. The user approves
 (``apply`` writes it to the project, or none of it if a file changed on disk since) or
 rejects with a note; either way the outcome goes back to the orchestrator as a
-report from "user". A rejected batch is kept in ``rejected`` and staged again
-for the next engineer dispatch of the same request, which revises it instead
-of starting over; a follow-up request starts without it.
+report from "user". A batch that wasn't applied (rejected, or approved when a
+file had changed on disk) is kept in ``unapplied`` and staged again for the
+next engineer dispatch of the same request, which starts from it instead of
+from nothing; a follow-up request starts without it.
 After an approval, ``verify`` runs the project's ``verify`` commands (a
 compile, say) in order without asking, stopping at the first failure; they
 report as "verify" and don't use up rounds. Specialists see only
@@ -169,6 +170,11 @@ so the brief says what to change about that batch; if the whole approach was \
 wrong, tell it to undo the batch and start over. This holds within one \
 request: a batch rejected in an earlier request is gone, and the engineer \
 starts from the project as it is.
+- If an approved batch was not applied because files changed on disk, send the \
+engineer again, or finish and say why it stopped. The engineer starts from \
+that batch, staged again except for the changed files, so the brief asks it \
+to make its change to those files again as they are now. This too holds \
+within one request.
 - Don't repeat a step that already answered the question. If a report leaves a \
 specific gap, send a narrower brief about that gap.
 - Finish when every claim you will make is backed by a report. If something is \
@@ -370,10 +376,11 @@ class TeamState(BaseState, total=False):
     follow_up: str  # set by the input, moved into request by next_turn
     brief: str
     pending: list[ChangeDict]  # the engineer's staged batch, awaiting approval
-    # The batch the user last rejected, with their note: {"batch": [...], "note": str}.
-    # Staged again for the next engineer dispatch, then cleared; also cleared
-    # when a follow-up request starts.
-    rejected: dict
+    # The last batch the user decided on that wasn't applied: rejected, or
+    # approved when a file had changed on disk. With their note:
+    # {"batch": [...], "note": str, "approved": bool}. Staged again for the next
+    # engineer dispatch, then cleared; also cleared when a follow-up request starts.
+    unapplied: dict
     approval: dict  # {"decision": "approve" | "reject", "note": str}
     command: dict  # the orchestrator's pick for the tester: {"name": str, "args": {...}}
     prepared: dict  # that command checked and filled in (commands.Prepared), awaiting its run
@@ -521,25 +528,39 @@ def orchestrator_message(state: TeamState, limits: Limits, commands_text: str) -
     return [*content, {"type": "text", "text": "\n\n".join(changing)}]
 
 
-def earlier_batch_note(note: str, staged: list[str], skipped: list[str]) -> str:
-    """What the engineer is told, after its brief, about the batch the user rejected."""
-    lines = [
-        "<earlier_batch>",
-        "You staged a batch for this work earlier and the user rejected it. "
-        + (f'Their note: "{note}"' if note else "They left no note."),
-    ]
-    if staged:
-        lines.append(
-            f"It is staged again: {', '.join(staged)}. `read_file` shows your earlier versions. "
-            "Revise them to do what the brief above asks. To drop your change to a file, write "
-            "its original text back."
-        )
-    if skipped:
-        lines.append(
-            f"Not staged again, because the project's file changed since: {', '.join(skipped)}."
-        )
-    lines.append("</earlier_batch>")
-    return "\n".join(lines)
+def earlier_batch_note(unapplied: dict, staged: list[str], skipped: list[str]) -> str:
+    """What the engineer is told, after its brief, about its batch that wasn't
+    applied (``TeamState.unapplied``) and is staged again."""
+    note = unapplied["note"]
+    changed = ", ".join(skipped)
+    not_staged = f"Not staged again, because the project's file changed since: {changed}."
+    if unapplied["approved"]:
+        lines = [
+            "You staged a batch for this work earlier. The user approved it, but none of it "
+            "was written, because a file in it had changed on disk by then."
+            + (f' Their note: "{note}"' if note else "")
+        ]
+        if staged:
+            lines.append(
+                f"Staged again: {', '.join(staged)}. `read_file` shows your earlier versions. "
+                "The user approved them, so keep them unless the brief above says otherwise."
+            )
+        if skipped:
+            lines.append(f"{not_staged} Read each as it is now and make your change to it again.")
+    else:
+        lines = [
+            "You staged a batch for this work earlier and the user rejected it. "
+            + (f'Their note: "{note}"' if note else "They left no note.")
+        ]
+        if staged:
+            lines.append(
+                f"It is staged again: {', '.join(staged)}. `read_file` shows your earlier "
+                "versions. Revise them to do what the brief above asks. To drop your change to "
+                "a file, write its original text back."
+            )
+        if skipped:
+            lines.append(not_staged)
+    return "\n".join(["<earlier_batch>", *lines, "</earlier_batch>"])
 
 
 def unified_diff(batch: list[ChangeDict]) -> str:
@@ -662,9 +683,9 @@ def build(
             "request": state["follow_up"],
             "follow_up": "",
             "answer": "",
-            # A rejected batch belongs to the request it was made for (the
-            # user's decision, 2026-12-18): a new request starts without it.
-            "rejected": {},
+            # A batch that wasn't applied belongs to the request it was made
+            # for (the user's decision, 2026-12-18): a new request starts without it.
+            "unapplied": {},
         }
 
     def read_only(role: str):
@@ -692,11 +713,11 @@ def build(
                 state["project"], staging, model_for("engineer"), ENGINEER.prompt, limit, skills
             )
             message = state["brief"]
-            rejected = state.get("rejected")
-            if rejected:
-                # The engineer revises its rejected batch instead of making it anew.
-                staged, skipped = backend.restage([Change(**c) for c in rejected["batch"]])
-                message += "\n\n" + earlier_batch_note(rejected["note"], staged, skipped)
+            unapplied = state.get("unapplied")
+            if unapplied:
+                # The engineer starts from its earlier batch instead of making it anew.
+                staged, skipped = backend.restage([Change(**c) for c in unapplied["batch"]])
+                message += "\n\n" + earlier_batch_note(unapplied, staged, skipped)
             text, cost = run_agent(agent, message, limit)
             batch = [asdict(change) for change in backend.changes()]
         files = ", ".join(c["path"] for c in batch) or "none"
@@ -705,7 +726,7 @@ def build(
             "brief": state["brief"],
             "report": f"{text}\n\nStaged files: {files}",
         }
-        return {"reports": [report], "pending": batch, "rejected": {}, "cost_usd": cost}
+        return {"reports": [report], "pending": batch, "unapplied": {}, "cost_usd": cost}
 
     def approve(state: TeamState) -> dict:
         # Nothing but the question happens here: on resume LangGraph re-runs
@@ -730,7 +751,8 @@ def build(
                 text = (
                     "The user approved the batch, but nothing was written to the project, "
                     f"because these files changed on disk after staging: {', '.join(conflicts)}. "
-                    "A batch is applied whole or not at all."
+                    "A batch is applied whole or not at all. The batch is kept: an engineer "
+                    "sent now starts from it, staged again except for those files."
                 )
             else:
                 text = f"The user approved the batch. Applied: {', '.join(applied) or 'none'}."
@@ -746,8 +768,12 @@ def build(
             "report": text,
         }
         update: dict = {"reports": [report], "pending": []}
-        if approval["decision"] == "reject":
-            update["rejected"] = {"batch": batch, "note": approval.get("note", "")}
+        if not written:
+            update["unapplied"] = {
+                "batch": batch,
+                "note": approval.get("note", ""),
+                "approved": approval["decision"] == "approve",
+            }
         return {**update, "verdict": APPLIED if written else NOT_APPLIED}
 
     def tester(state: TeamState, config: RunnableConfig) -> dict:

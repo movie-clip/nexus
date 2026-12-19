@@ -33,7 +33,8 @@ by a demo; a live run backs it where a test can't reach the real API.
 | `run` refuses a thread id that already exists; only `resume` continues one | existing-thread test | C |
 | The engineer's edits are staged, never written directly; the run pauses with one diff for the whole batch | engineer flow tests; live run on impact (project untouched while paused) | C |
 | Approve applies the batch from a new process; reject writes nothing and passes the note on | approve/reject tests over a fresh SQLite connection; live reject | C |
-| A rejected batch is kept: the next engineer dispatch starts with it staged again (only files the project still matches) and sees the user's note; an approved batch is not kept | rejected-batch tests at the backend and through the pipeline | C, 2026-11-20 |
+| A rejected batch is kept: the next engineer dispatch starts with it staged again (only files the project still matches) and sees the user's note; an applied batch is not kept | rejected-batch tests at the backend and through the pipeline | C, 2026-11-20 |
+| An approved batch that wasn't applied, because a file changed on disk after staging, is kept the same way: the next engineer dispatch starts with its other files staged again, is told the user approved them and which files to redo as they are now, and the orchestrator is told the batch is kept; it too ends with its request | unapplied-batch tests through the pipeline (`tests/test_team_engineer.py`); `test_an_approved_batch_that_was_not_applied_ends_with_its_request_too` | 2026-12-19 |
 | A rejected batch ends with its request: a follow-up request that sends the engineer starts from the project as it is, without the rejected change (the user's decision, 2026-12-18) | follow-up test (`test_a_rejected_batch_ends_with_its_request`) | 2026-12-18 |
 | A batch is applied whole or not at all: if a file changed on disk while waiting, nothing is written and nothing is verified; if a write fails partway, the files already written are put back | all-or-nothing, failed-write and not-verified tests | C, 2026-11-20 |
 | Line endings are kept line by line, and the diff warns about ending changes it can't show | mixed-ending tests incl. a replay of a real impact file; live re-stage | C |
@@ -77,8 +78,6 @@ by a demo; a live run backs it where a test can't reach the real API.
 List a defect here when one is found, and remove it when its fix and test
 land. Found in the review of 2026-12-18, fixes planned in this order:
 
-- An approved batch that can't be applied, because a file changed on disk
-  after staging, is thrown away: the next engineer round starts from nothing.
 - The `ask` pipeline doesn't record the commit the project is at.
 - What a failed step spent is not in the run's cost, so the request's budget
   doesn't count it.

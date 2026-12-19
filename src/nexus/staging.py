@@ -219,7 +219,7 @@ class StagedBackend(BackendProtocol):
         return batch
 
     def restage(self, batch: list[Change]) -> tuple[list[str], list[str]]:
-        """Stage an earlier batch again, e.g. one the user rejected, so the
+        """Stage an earlier batch again (one that was not applied), so the
         agent revises it instead of making it anew.
 
         A change is staged only if the project's file still holds its

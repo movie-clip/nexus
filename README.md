@@ -61,10 +61,13 @@ request -> orchestrator -+- scout -----------------------------------+
 
   Approve writes the whole batch or none of it: if any file changed on disk
   since it was staged, nothing is written and the orchestrator is told which
-  files. Reject writes nothing and passes your note to the orchestrator. If it
-  sends the engineer again, the engineer starts from the rejected batch,
-  staged again, with your note, and revises it instead of redoing the work.
-  A rejected batch ends with its request: a later follow-up starts without it.
+  files. Reject writes nothing and passes your note to the orchestrator. Either
+  way the batch is kept: if the orchestrator sends the engineer again, the
+  engineer starts from it, staged again, with your note, instead of redoing
+  the work. A file that changed on disk is not staged again; the engineer is
+  told to make its change to that file again as it is now.
+  A batch that wasn't applied ends with its request: a later follow-up starts
+  without it.
   Line endings are kept line by line, and the diff warns if a change would
   alter endings it can't show. Only UTF-8 text can be changed: for a file in
   another encoding, or a binary file, the engineer gets an error it can report.

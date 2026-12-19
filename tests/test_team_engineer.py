@@ -311,7 +311,7 @@ def test_the_next_engineer_starts_from_the_rejected_batch(project):
     assert 'the user rejected it. Their note: "use 11, not 12"' in message
     assert "It is staged again: /Jump.cs." in message
     assert result.state["reports"][-1]["brief"] == "Set Speed to 11f."  # the brief as it was sent
-    assert result.state["rejected"] == {}  # used once
+    assert result.state["unapplied"] == {}  # used once
 
     result = resume_pipeline("t", {"decision": "approve"}, open_runs_db(), graph=graph)
     assert (project / "Jump.cs").read_bytes() == ORIGINAL.replace("10f", "11f").encode()
@@ -352,3 +352,99 @@ def test_an_approved_batch_is_not_kept_for_the_next_engineer(project):
 
     assert result.status == "completed"
     assert second.seen_prompts[0][-1].text == "b2"
+
+
+# --- an approved batch that couldn't be applied is kept too -----------------------
+
+# The user's own edit while the run waited: the batch's "10f" line is still there.
+HAND_EDITED = ORIGINAL.replace("class Jump", "class HighJump")
+
+
+def conflict_then(project, second_engineer, *decisions, note=""):
+    """Approve a batch of two files after one of them was edited by hand."""
+    first = scripted(
+        tool_call("edit_file", file_path="/Jump.cs", old_string="10f", new_string="12f"),
+        tool_call("write_file", file_path="/Fall.cs", content="class Fall {}\n"),
+        final("Raised Speed to 12 and added Fall.cs."),
+    )
+    orch = ScriptedOrchestrator(
+        decide("engineer", brief="Set Speed to 12f and add Fall.cs."),
+        decide("engineer", brief="Set Speed to 12f again."),
+        *decisions,
+    )
+    graph = make_graph(orch, [first, second_engineer])
+    start(project, graph)
+    (project / "Jump.cs").write_bytes(HAND_EDITED.encode())
+    decision = {"decision": "approve", "note": note}
+    return resume_pipeline("t", decision, open_runs_db(), graph=graph), graph, orch
+
+
+def test_the_next_engineer_starts_from_an_approved_batch_that_was_not_applied(project):
+    """Before, the batch was thrown away: the next engineer started from
+    nothing and had to make the untouched files again too."""
+    second = scripted(
+        tool_call("edit_file", file_path="/Jump.cs", old_string="10f", new_string="12f"),
+        final("Speed is 12 again."),
+    )
+    result, graph, _ = conflict_then(project, second)
+
+    assert result.status == "waiting"
+    assert result.waiting_for["files"] == ["/Fall.cs", "/Jump.cs"]  # /Fall.cs came from the batch
+    assert not (project / "Fall.cs").exists()
+    message = second.seen_prompts[0][-1].text
+    assert message.startswith("Set Speed to 12f again.\n\n<earlier_batch>")
+    assert "The user approved it, but none of it was written" in message
+    assert "rejected" not in message
+    assert "note" not in message
+    assert "Staged again: /Fall.cs." in message
+    assert "Not staged again, because the project's file changed since: /Jump.cs." in message
+    assert result.state["unapplied"] == {}  # used once
+
+    result = resume_pipeline("t", {"decision": "approve"}, open_runs_db(), graph=graph)
+    assert (project / "Jump.cs").read_bytes() == HAND_EDITED.replace("10f", "12f").encode()
+    assert (project / "Fall.cs").read_bytes() == b"class Fall {}\r\n"
+
+
+def test_an_engineer_that_changes_nothing_offers_the_rest_of_that_batch_again(project):
+    second = scripted(final("Nothing more to do."))
+    result, _, _ = conflict_then(project, second, note="looks right")
+
+    assert result.status == "waiting"
+    assert result.waiting_for["files"] == ["/Fall.cs"]
+    assert 'Their note: "looks right"' in second.seen_prompts[0][-1].text
+    assert (project / "Jump.cs").read_bytes() == HAND_EDITED.encode()
+
+
+def test_the_orchestrator_is_told_that_batch_is_kept(project):
+    _, _, orch = conflict_then(project, scripted(final("Nothing more to do.")))
+    sent = user_text(orch.calls[1][1])
+    assert "nothing was written to the project" in sent
+    assert "changed on disk after staging: /Jump.cs" in sent
+    assert "The batch is kept: an engineer sent now starts from it" in sent
+    prompt = " ".join(team.ORCHESTRATOR.prompt.split())
+    assert "If an approved batch was not applied because files changed on disk" in prompt
+
+
+def test_a_file_put_back_before_the_next_engineer_is_staged_again(project):
+    """What counts is the file when the engineer starts, not when the user approved."""
+    first = scripted(
+        tool_call("edit_file", file_path="/Jump.cs", old_string="10f", new_string="12f"),
+        final("Raised Speed to 12."),
+    )
+    second = scripted(final("Nothing more to do."))
+    orch = ScriptedOrchestrator(decide("engineer", brief="b1"), decide("engineer", brief="b2"))
+    graph = make_graph(orch, [first])
+    start(project, graph)
+    (project / "Jump.cs").write_bytes(HAND_EDITED.encode())
+    # The second engineer has no model yet, so the run stops at it once: the
+    # file can be put back between the approval and that engineer's start.
+    failed = resume_pipeline("t", {"decision": "approve"}, open_runs_db(), graph=graph)
+    assert (failed.status, failed.failed_node) == ("failed", "engineer")
+    (project / "Jump.cs").write_bytes(ORIGINAL.encode())
+    result = resume_pipeline("t", None, open_runs_db(), graph=make_graph(orch, [second]))
+
+    assert result.status == "waiting"
+    assert result.waiting_for["files"] == ["/Jump.cs"]
+    message = second.seen_prompts[0][-1].text
+    assert "Staged again: /Jump.cs." in message
+    assert "Not staged again" not in message
