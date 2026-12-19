@@ -147,7 +147,7 @@ def test_reads_go_through(project):
     files = ProjectFiles(project)
     data = files.read("/src/Jump.cs").file_data
     assert data is not None and "class Jump" in data["content"]
-    assert set(paths(files.ls("/"))) >= {"/src", "/.env", "/.git"}
+    assert set(paths(files.ls("/"))) == {"/src", "/.git"}  # not `/.env`: a secrets file
     assert paths(files.glob("**/*.cs")) == ["/src/Jump.cs"]
     assert paths(files.glob("*.cs", "/src")) == ["/src/Jump.cs"]
     assert paths(files.grep("Jump", "/src")) == ["/src/Jump.cs"]

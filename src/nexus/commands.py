@@ -43,6 +43,12 @@ run outside nexus's own virtual environment (see ``child_env``), so a program
 named in a command, ``python`` included, is the project's and not nexus's.
 The full output goes to a log file under ``runs/logs/``; the tester's report
 carries a short summary.
+
+The same file may list the project's private files, which no agent may open:
+
+    private = ["docs/statements", "data/**/*.csv"]
+
+Each is a glob from the project folder (``nexus.project_fs.Private``).
 """
 
 import contextlib
@@ -65,6 +71,7 @@ from dotenv import dotenv_values
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from nexus.errors import InputError
+from nexus.project_fs import Private
 from nexus.run import NEXUS_ROOT, runs_db_path
 
 log = logging.getLogger("nexus.commands")
@@ -155,10 +162,12 @@ class ProjectConfig(BaseModel):
 
     path: str
     verify: list[str] = []  # run in order after every approved engineer batch
+    private: list[str] = []  # globs for files no agent may open (project_fs.Private)
     commands: dict[str, CommandSpec] = {}
 
     @model_validator(mode="after")
     def _check(self) -> "ProjectConfig":
+        Private(tuple(self.private))  # raises ValueError for a pattern it can't use
         for name in self.commands:
             if not re.fullmatch(COMMAND_NAME, name):
                 raise ValueError(f"command name {name!r} must match {COMMAND_NAME}")
@@ -253,6 +262,13 @@ def find_config(project: str | Path, projects_dir: Path = PROJECTS_DIR) -> Proje
     for problem in ownerless:
         _warn_once(problem)
     return found
+
+
+def private_of(project: str | Path, projects_dir: Path = PROJECTS_DIR) -> Private:
+    """What no agent may open in this project: secrets files, and what its
+    config lists as ``private``. Read anew at each use, like the commands."""
+    config = find_config(project, projects_dir)
+    return Private(tuple(config.private)) if config else Private()
 
 
 def describe(config: ProjectConfig | None) -> str:

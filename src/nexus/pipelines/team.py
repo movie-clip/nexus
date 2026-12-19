@@ -30,6 +30,9 @@ Every request starts at ``begin`` (``nexus.revision``), which records the
 commit the project is at and whether it also holds uncommitted changes: a
 request can be run again later, as a test case, only from the commit it ran on.
 
+No specialist can open a secrets file or a file the project's config lists
+as ``private`` (``nexus.project_fs.Private``).
+
 Scout and reviewer are read-only Deep Agents (``nexus.agents.read_only_agent``).
 The engineer's writes are staged (``nexus.staging``): when it is done, the run
 pauses at ``approve`` and shows the whole batch as one diff. The user approves
@@ -645,9 +648,10 @@ def build(
 
         def node(state: TeamState) -> dict:
             limit = step_limit(spec)
+            private = commands.private_of(state["project"], projects_dir)
             with skill_shelf(spec.skills) as skills:
                 agent = read_only_agent(
-                    state["project"], model_for(role), spec.prompt, role, limit, skills
+                    state["project"], model_for(role), spec.prompt, role, limit, skills, private
                 )
                 text, cost = run_agent(agent, state["brief"], limit)
             report: Report = {"role": role, "brief": state["brief"], "report": text}
@@ -662,7 +666,13 @@ def build(
         ):
             limit = step_limit(ENGINEER)
             agent, backend = staged_engineer(
-                state["project"], staging, model_for("engineer"), ENGINEER.prompt, limit, skills
+                state["project"],
+                staging,
+                model_for("engineer"),
+                ENGINEER.prompt,
+                limit,
+                skills,
+                commands.private_of(state["project"], projects_dir),
             )
             message = state["brief"]
             unapplied = state.get("unapplied")
@@ -697,7 +707,10 @@ def build(
         approval = state["approval"]
         written = False
         if approval["decision"] == "approve":
-            applied, conflicts = apply_changes(state["project"], [Change(**c) for c in batch])
+            # The private list as it is now: it may have grown while the batch waited.
+            private = commands.private_of(state["project"], projects_dir)
+            changes = [Change(**c) for c in batch]
+            applied, conflicts = apply_changes(state["project"], changes, private)
             written = not conflicts
             if conflicts:
                 text = (

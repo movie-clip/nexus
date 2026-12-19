@@ -1656,6 +1656,7 @@ dependencies = [
     { name = "langgraph-checkpoint-sqlite" },
     { name = "pydantic" },
     { name = "python-dotenv" },
+    { name = "wcmatch" },
 ]
 
 [package.dev-dependencies]
@@ -1676,6 +1677,7 @@ requires-dist = [
     { name = "langgraph-checkpoint-sqlite", specifier = ">=3.2.0" },
     { name = "pydantic", specifier = ">=2.13.5" },
     { name = "python-dotenv", specifier = ">=1.2.4" },
+    { name = "wcmatch", specifier = ">=11.0.1" },
 ]
 
 [package.metadata.requires-dev]

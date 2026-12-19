@@ -5,20 +5,24 @@
 ``begin`` (``nexus.revision``) records the commit the project is at. Then one
 Deep Agent explores the project with read-only file tools (ls, read_file,
 glob, grep) in at most ``MAX_MODEL_CALLS`` model calls, and answers in text.
-See ``nexus.agents.read_only_agent`` for what it cannot do.
+See ``nexus.agents.read_only_agent`` for what it cannot do; that includes
+opening a file the project's config lists as ``private``.
 The ``team`` pipeline answers the same requests with an orchestrator and
 specialist roles.
 """
 
 from collections.abc import Callable
+from pathlib import Path
 from typing import Annotated, TypedDict
 
 from langchain_core.language_models import BaseChatModel
 from langgraph.graph import END, START, StateGraph
 from pydantic import AfterValidator
 
+from nexus import commands
 from nexus.agents import CITING_LINES, StepLimit, existing_dir, read_only_agent, run_agent
 from nexus.models import make_model
+from nexus.project_fs import Private
 from nexus.revision import Revision, begin
 from nexus.state import BaseState
 
@@ -55,14 +59,20 @@ class AskState(BaseState, total=False):
 MAX_MODEL_CALLS = 30
 
 
-def build_agent(project: str, model: BaseChatModel, limit: StepLimit):
-    return read_only_agent(project, model, SYSTEM_PROMPT, name="ask", limit=limit)
+def build_agent(
+    project: str, model: BaseChatModel, limit: StepLimit, private: Private | None = None
+):
+    return read_only_agent(project, model, SYSTEM_PROMPT, name="ask", limit=limit, private=private)
 
 
-def build(model_factory: Callable[[], BaseChatModel] = make_model) -> StateGraph:
+def build(
+    model_factory: Callable[[], BaseChatModel] = make_model,
+    projects_dir: Path = commands.PROJECTS_DIR,
+) -> StateGraph:
     def answer(state: AskState) -> dict:
         limit = StepLimit(MAX_MODEL_CALLS)
-        agent = build_agent(state["project"], model_factory(), limit)
+        private = commands.private_of(state["project"], projects_dir)
+        agent = build_agent(state["project"], model_factory(), limit, private)
         text, cost = run_agent(agent, state["request"], limit)
         return {"answer": text, "cost_usd": cost}
 

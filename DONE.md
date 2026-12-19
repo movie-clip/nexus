@@ -72,6 +72,7 @@ by a demo; a live run backs it where a test can't reach the real API.
 | Each specialist carries only its role's skills, read-only and never part of a batch, and its prompt names only those | skills tests; paid A/B on impact, 2026-10-09 | post-F |
 | The engineer is told that one response's tool calls run at the same time, so it changes each file at most once per response | prompt test; traces of the two real runs of 2026-12-19 (impact and portfolio): no response changed a file twice | post-F |
 | No agent can read, change or find with a search a secrets file, in any folder, in any case and under any name Windows opens it by: `.env`, `.env.*`, `.envrc`, `.netrc`, `.pypirc`, `*.pem`, `*.key`, `*.pfx`, `*.p12`, `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519` (the list beyond `.env` is the user's decision, 2026-12-19). A name that only looks like one (`id_rsa.pub`, `.npmrc`, `app.env`) is an ordinary file, and so is a file in a folder with such a name | secrets-file tests at the path rule, both backends, the ask agent and the engineer, over one shared list (`tests/paths.py`) | 2026-12-19 |
+| A project lists files of its own that no agent may open (`private = [...]` globs in `projects/<name>.toml`; the user's decision, 2026-12-19). They are treated as secrets files are, in both pipelines: not read, not changed, not shown by `ls`, `glob` or `grep`, under any spelling and through a linked folder; a batch naming one is not written, also when the entry was added while the batch waited. Listings no longer show secrets files either. A bad entry stops the run before its first model call. Limit: a tester command is the user's own program and can read them | `tests/test_private.py`: the patterns, both backends, the config, the ask agent, each specialist, a batch approved after the list grew; the permission rules checked against the real-file rule over one set of paths | 2026-12-19 |
 | `nexus.resume` finds the run's pipeline from any folder | `test_resume_finds_the_pipeline_from_any_folder` | post-F |
 | A mistake in one project's file in `projects/` stops only that project's runs: a run on another project logs it once and goes on. A file that can't say whose it is (not TOML, or a `path` that names no folder) stops a run only when no other file names the project, and then before the first model call | other projects' files tests (`tests/test_commands.py`); `test_another_projects_broken_file_doesnt_stop_this_projects_run` | 2026-12-19 |
 
@@ -80,8 +81,7 @@ by a demo; a live run backs it where a test can't reach the real API.
 List a defect here when one is found, and remove it when its fix and test
 land. Found in the review of 2026-12-18, fixes planned in this order:
 
-- A project can't name files of its own that agents must not read, and a hard
-  link to a secrets file under another name reads as an ordinary file.
+- A hard link to a secrets file under another name reads as an ordinary file.
 
 ## Slice F: the first real task (done)
 

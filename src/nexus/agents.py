@@ -23,7 +23,7 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import HumanMessage, ToolMessage
 
 from nexus.models import cost_usd
-from nexus.project_fs import SECRET_GLOBS, ProjectFiles
+from nexus.project_fs import Private, ProjectFiles
 from nexus.staging import StagedBackend
 
 log = logging.getLogger("nexus.agents")
@@ -99,9 +99,13 @@ def skill_options(skills: str | None) -> dict[str, Any]:
 READ_ONLY_PERMISSIONS = [
     FilesystemPermission(operations=["write"], paths=["/**"], mode="deny"),
 ]
-NO_SECRETS_PERMISSIONS = [
-    FilesystemPermission(operations=["read"], paths=SECRET_GLOBS, mode="deny"),
-]
+
+
+def no_reading(private: Private) -> list[FilesystemPermission]:
+    """Deny reading secrets files and the project's private files. The backend
+    refuses them too, by the real file (``nexus.project_fs``); this rule comes
+    first and also keeps them out of what ``ls``, ``glob`` and ``grep`` return."""
+    return [FilesystemPermission(operations=["read"], paths=private.globs(), mode="deny")]
 
 
 class HideTools(AgentMiddleware):
@@ -206,6 +210,7 @@ def read_only_agent(
     name: str,
     limit: StepLimit,
     skills: str | None = None,
+    private: Private | None = None,
 ):
     """A Deep Agent that can explore ``project`` but not change it, in at most
     ``limit.max_calls`` model calls.
@@ -216,18 +221,20 @@ def read_only_agent(
       anyway;
     * it can't start sub-subagents (Deep Agents' ``task`` helper is taken away);
     * there is no shell tool (Deep Agents only adds one for sandbox backends);
-    * secrets files (``nexus.project_fs.is_secret``: ``.env``, key files) are
-      unreadable, under any name that opens them;
+    * secrets files (``nexus.project_fs.is_secret``: ``.env``, key files) and
+      the project's ``private`` files are unreadable, under any name that
+      opens them, and no listing or search shows them;
     * Deep Agents' own files stay in memory (``SCRATCH``);
     * ``skills``, a shelf from ``skill_shelf``, is shown at ``SKILLS_MOUNT``;
     * its steps are not saved with the run (``NO_SAVED_STEPS``): after a
       failure it starts over.
     """
+    private = private or Private()
     return create_deep_agent(
         model=model,
         system_prompt=system_prompt,
-        backend=with_scratch(ProjectFiles(project), skills),
-        permissions=READ_ONLY_PERMISSIONS + NO_SECRETS_PERMISSIONS,
+        backend=with_scratch(ProjectFiles(project, private), skills),
+        permissions=READ_ONLY_PERMISSIONS + no_reading(private),
         middleware=[HideTools(WRITE_TOOLS | {SUBAGENT_TOOL}), *limit.middleware()],
         memory=MEMORY_FILES,
         name=name,
@@ -236,12 +243,14 @@ def read_only_agent(
     )
 
 
-ENGINEER_PERMISSIONS = [
-    # Any .git folder: the project's own and those of repositories inside it.
-    FilesystemPermission(operations=["write"], paths=["/**/.git/**"], mode="deny"),
-    FilesystemPermission(operations=["write"], paths=SECRET_GLOBS, mode="deny"),
-    FilesystemPermission(operations=["write"], paths=[f"{SKILLS_MOUNT}**"], mode="deny"),
-]
+def engineer_permissions(private: Private) -> list[FilesystemPermission]:
+    return [
+        # Any .git folder: the project's own and those of repositories inside it.
+        FilesystemPermission(operations=["write"], paths=["/**/.git/**"], mode="deny"),
+        FilesystemPermission(operations=["write"], paths=private.globs(), mode="deny"),
+        FilesystemPermission(operations=["write"], paths=[f"{SKILLS_MOUNT}**"], mode="deny"),
+        *no_reading(private),
+    ]
 
 
 def staged_engineer(
@@ -251,6 +260,7 @@ def staged_engineer(
     system_prompt: str,
     limit: StepLimit,
     skills: str | None = None,
+    private: Private | None = None,
 ):
     """A Deep Agent that can change ``project``, but only through staging, in
     at most ``limit.max_calls`` model calls.
@@ -258,7 +268,8 @@ def staged_engineer(
     Its writes land in ``staging_dir`` (see ``nexus.staging``), never in the
     project; the caller collects them as one batch with ``backend.changes()``.
     It cannot write inside a ``.git`` folder, cannot read or write secrets
-    files (``.env``, key files), and cannot name a file outside the project,
+    files (``.env``, key files) or the project's ``private`` files, and cannot
+    name a file outside the project,
     under any spelling (the backend judges the real file: ``nexus.project_fs``). It has
     no shell, and can't start sub-subagents. Deep Agents' own files stay in memory
     (``SCRATCH``), so they never join the batch. ``skills``, a shelf from
@@ -267,12 +278,13 @@ def staged_engineer(
     failure it starts over, with an empty staging folder. Returns
     ``(agent, backend)``.
     """
-    backend = StagedBackend(project, staging_dir)
+    private = private or Private()
+    backend = StagedBackend(project, staging_dir, private)
     agent = create_deep_agent(
         model=model,
         system_prompt=system_prompt,
         backend=with_scratch(backend, skills),
-        permissions=ENGINEER_PERMISSIONS + NO_SECRETS_PERMISSIONS,
+        permissions=engineer_permissions(private),
         middleware=[HideTools(frozenset({SUBAGENT_TOOL})), *limit.middleware()],
         memory=MEMORY_FILES,
         name="engineer",

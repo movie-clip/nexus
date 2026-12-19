@@ -24,7 +24,8 @@ file, ``write_file``, ``edit_file`` and ``delete`` return an error.
 
 Paths follow the one rule in ``nexus.project_fs``: the real file a path means
 decides. A change is refused when that file is outside the project, is a
-secrets file, or is inside a ``.git`` folder, under any spelling; and a file
+secrets file or one the project marks private (``Private``), or is inside a
+``.git`` folder, under any spelling; and a file
 has one entry in the batch however the agent spells its name. ``apply_changes``
 checks every path again before it writes anything.
 """
@@ -50,7 +51,7 @@ from deepagents.backends.protocol import (
 )
 from deepagents.backends.utils import perform_string_replacement
 
-from nexus.project_fs import PathRefused, ProjectFiles, locate, real_root, refuse_change
+from nexus.project_fs import PathRefused, Private, ProjectFiles, locate, real_root
 
 
 @dataclass(frozen=True)
@@ -63,10 +64,14 @@ class Change:
 
 
 class StagedBackend(BackendProtocol):
-    def __init__(self, project: str | Path, staging_dir: str | Path) -> None:
+    def __init__(
+        self, project: str | Path, staging_dir: str | Path, private: Private | None = None
+    ) -> None:
         self.root = real_root(project)
         self.stage_root = Path(staging_dir).resolve()
-        self.base = ProjectFiles(self.root)  # reads of the project; refuses secrets files
+        self.private = private or Private()
+        # Reads of the project; refuses secrets files and the project's private ones.
+        self.base = ProjectFiles(self.root, self.private)
         self.stage = FilesystemBackend(root_dir=self.stage_root, virtual_mode=True)
         self.touched: set[str] = set()  # staged writes and edits, by canonical path
         self.deleted: set[str] = set()
@@ -84,7 +89,7 @@ class StagedBackend(BackendProtocol):
     def _changeable(self, file_path: str) -> str:
         """``_name`` for a file the agent wants to change; ``PathRefused`` if it may not."""
         path = self._name(file_path)
-        refuse_change(path)
+        self.private.refuse_change(path)
         return self._names.setdefault(os.path.normcase(path), path)
 
     def _project_file(self, path: str) -> Path:
@@ -275,7 +280,9 @@ class StagedBackend(BackendProtocol):
             f.write(text)
 
 
-def apply_changes(project: str | Path, batch: list[Change]) -> tuple[list[str], list[str]]:
+def apply_changes(
+    project: str | Path, batch: list[Change], private: Private | None = None
+) -> tuple[list[str], list[str]]:
     """Write an approved batch to the project: all of it, or none of it.
 
     Every file must still hold the ``before`` text the user approved against.
@@ -286,14 +293,16 @@ def apply_changes(project: str | Path, batch: list[Change]) -> tuple[list[str], 
     Returns (applied paths, conflict paths); one of them is always empty.
 
     Every path is checked first, as when it was staged: a batch naming a file
-    no agent may change (outside the project, a secrets file, inside ``.git``)
-    raises ``PathRefused`` and nothing is written. Staging never makes one.
+    no agent may change (outside the project, a secrets file, one of the
+    project's ``private`` files, inside ``.git``) raises ``PathRefused`` and
+    nothing is written. Staging never makes one.
     """
     root = real_root(project)
+    private = private or Private()
     targets = []
     for change in batch:
         target, path = locate(root, change.path)
-        refuse_change(path)
+        private.refuse_change(path)
         targets.append((change, target))
     current: dict[str, str | None] = {}
     conflicts = []

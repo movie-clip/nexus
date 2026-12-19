@@ -158,6 +158,27 @@ usual names (`id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519`). The `.env` names
 are the ones the Deep Agents and Claude Code docs deny in their examples; the
 rest is nexus's own list.
 
+**Private files** are a project's own files that no agent may open: bank
+statements, exported data, anything that should not go to the model's API or
+into the traces. List them in the project's file under `projects/` (see
+[Commands](#commands)):
+
+```toml
+private = ["docs/statements", "data/raw/**", "**/*.csv"]
+```
+
+Each entry is a glob from the project folder, with `/` between folders. A `*`
+stays inside one folder, `**` crosses folders, `{a,b}` is either, and letter
+case doesn't matter. An entry that matches a folder covers everything in it.
+These files are treated as secrets files are: no agent can read or change
+them, no listing or search shows them, and a batch that names one is not
+written. The list is read again at every step, so an entry added while a
+batch waits for your approval counts. A mistake in an entry (a leading `/`, a
+`..`, a backslash) stops the run before its first model call. Two limits: a
+command you list for the tester is your own program, so it can read these
+files and what it prints goes into the tester's report; and the list covers
+what agents open, not what earlier runs already read.
+
 LangGraph and Deep Agents are free and open source; the Claude API calls are
 billed per token to your key. Install [ripgrep](https://github.com/BurntSushi/ripgrep)
 (`winget install BurntSushi.ripgrep.MSVC`) so searches are fast and skip
@@ -194,6 +215,7 @@ the full format, including `steps` for several commands in a row, is in
 ```toml
 path = "C:/projects/myapp"
 verify = ["build"]  # run after every approved batch, without asking
+private = ["docs/statements"]  # files no agent may open; see "Private files" above
 
 [commands.build]
 description = "What it checks and when to use it (the orchestrator reads this)."
