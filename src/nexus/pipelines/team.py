@@ -11,6 +11,7 @@
       |           |            +- approve_command -+- (rejected) -------------------------------+
       |           |            |                   +- run_command ------------------------------+
       |           |            +- (auto) -> run_command ----------------------------------------+
+      |           +- ask (pause: the user answers in words) ------------------------------------+
       +-----------+------------------------------ reports back <--------------------------------+
                   +- finish -> END
 
@@ -96,6 +97,14 @@ configured commands (``nexus.commands``, ``projects/<name>.toml``) and its
 param values; ``tester`` checks them, the run pauses at ``approve_command``
 unless the command is set to ``approval = "auto"``, and ``run_command`` runs it
 and reports a summary (errors, failed tests, files it changed, output tail).
+
+``ask`` is how the orchestrator puts one question to the user in the middle of
+a request, when it can't go on without a choice that is theirs. The run pauses
+there (LangGraph's ``interrupt``, as for an approval) and takes the answer in
+words (``nexus.resume --message``), which comes back as a report from "ask":
+the same request goes on, unlike a follow-up. A question uses up a round, which
+bounds how often a run can ask; with no rounds left only "finish" is offered,
+and what is still open goes in the answer.
 """
 
 import difflib
@@ -129,6 +138,7 @@ from nexus.agents import (
 from nexus.models import DEFAULT_MODEL, cost_usd, make_model
 from nexus.project_fs import PathRefused
 from nexus.revision import Revision, begin
+from nexus.run import QUESTION
 from nexus.staging import Change, apply_changes, new_folders, undo_changes
 from nexus.state import BaseState
 
@@ -196,6 +206,18 @@ default or skip it). Only the listed commands exist. The user may have to \
 approve the run, and may reject it with a note. Commands listed as run \
 automatically after each applied change need no tester round: their results \
 arrive as reports from "verify".
+- ask: pauses the run and puts one question to the user; their answer comes \
+back as a report from "ask". Use it only when you cannot go on without a \
+choice that is the user's to make: the request can be read in ways that lead \
+to different work, nothing in the project settles which, and a wrong guess \
+would waste that work; or the work needs something the request did not ask \
+for, such as removing something or changing behaviour outside it. Otherwise \
+go on with the most reasonable reading and say in the answer which you took. \
+Don't ask what a scout can find out, don't ask the user to confirm what the \
+request already says, and don't ask for permission to do what was asked. Put \
+the question in `brief`, standing on its own: what you need decided, the \
+options, and the one you recommend and why. One question at a time. It uses \
+up a round.
 - finish: you write the final answer to the user.
 
 Follow-ups: when <earlier_turns> is present, the user is continuing a \
@@ -269,15 +291,17 @@ what was built or tested and the result, and what the user should still check \
 themselves. Don't mention the team, rounds or specialists.
 
 Your answer ends this request. When the request asks for a plan or decisions \
-before any change, or the work needs a choice only the user can make, end with \
-the plan as numbered steps and the open decisions as numbered questions, each \
-with your recommendation. The user replies with a follow-up message, so don't \
-say you are waiting, and don't promise what you will do if they agree.
+before any change, end with the plan as numbered steps and the open decisions \
+as numbered questions, each with your recommendation; do the same with a \
+choice only the user can make that is still open when you finish. The user \
+replies with a follow-up message, so don't say you are waiting, and don't \
+promise what you will do if they agree.
 
 Fields: `next`; `reason` (one sentence: why this step; the user sees it when \
 asked to approve a command); `brief` (the task when next is scout, reviewer or \
-engineer, otherwise ""); `command` and `args` (when next is tester, otherwise \
-"" and []); `answer` (the final answer when next is finish, otherwise "").""",
+engineer, the question when next is ask, otherwise ""); `command` and `args` \
+(when next is tester, otherwise "" and []); `answer` (the final answer when \
+next is finish, otherwise "").""",
 )
 
 READ_ONLY_SPECIALISTS: dict[str, Role] = {
@@ -422,7 +446,7 @@ UNDONE, NOT_UNDONE = "undone", "not_undone"
 BATCH_BROKE_IT, NOT_SHOWN = "batch_broke_it", "not_shown"
 
 SPECIALISTS = [*READ_ONLY_SPECIALISTS, "engineer"]  # the roles that run a model
-Step = Literal["scout", "reviewer", "engineer", "tester", "finish"]
+Step = Literal["scout", "reviewer", "engineer", "tester", "ask", "finish"]
 
 
 class CommandArg(BaseModel):
@@ -433,7 +457,9 @@ class CommandArg(BaseModel):
 class Decision(BaseModel):
     next: Step
     reason: str
-    brief: str = Field(description="The specialist's task; empty for tester and finish.")
+    brief: str = Field(
+        description="The specialist's task, or the question for ask; empty for tester and finish."
+    )
     command: str = Field(description="The command to run when next is tester; otherwise empty.")
     args: list[CommandArg] = Field(description="Param values for the command; otherwise empty.")
     answer: str = Field(description="The final answer; empty unless next is finish.")
@@ -463,7 +489,8 @@ class Report(TypedDict):
     # A specialist; "user" for an approval outcome; "review" for the review of
     # a staged batch and "fix" for the engineer's fix round after it; "apply"
     # for a batch written without asking the user; "verify" for a command run
-    # after a batch was written.
+    # after a batch was written; "ask" for the user's answer to a question of
+    # the orchestrator's.
     role: str
     brief: str
     report: str
@@ -572,9 +599,9 @@ def turn_start(state: TeamState) -> tuple[int, float]:
 
 
 def rounds_used(state: TeamState) -> int:
-    """Dispatches the orchestrator chose for the current request; approval
-    outcomes, reviews of a batch, their fix rounds, writes without asking and
-    verify runs don't count."""
+    """Dispatches the orchestrator chose for the current request, a question
+    to the user among them; approval outcomes, reviews of a batch, their fix
+    rounds, writes without asking and verify runs don't count."""
     reports = state.get("reports", [])[turn_start(state)[0] :]
     return sum(1 for r in reports if r["role"] not in ("user", "review", "fix", "apply", "verify"))
 
@@ -1088,6 +1115,18 @@ def build(
         report: Report = {"role": "review", "brief": REVIEW_BRIEF, "report": review_text(outcome)}
         return {"reports": [report], "review": outcome, "cost_usd": cost}
 
+    def ask(state: TeamState) -> dict:
+        # Nothing but the question happens here, as in approve.
+        question = state["brief"]
+        answer = ask_answer({"kind": QUESTION, "question": question})
+        log.info("the user answered the orchestrator's question")
+        report: Report = {
+            "role": "ask",
+            "brief": question,
+            "report": f"The user answered: {answer}",
+        }
+        return {"reports": [report]}
+
     def approve(state: TeamState) -> dict:
         # Nothing but the question happens here: on resume LangGraph re-runs
         # this node from the top, and interrupt() returns the user's decision.
@@ -1398,8 +1437,10 @@ def build(
     graph.add_conditional_edges(
         "orchestrator",
         lambda state: state["verdict"],
-        {**{role: role for role in SPECIALISTS}, "tester": "tester", "finish": END},
+        {**{role: role for role in SPECIALISTS}, "tester": "tester", "ask": "ask", "finish": END},
     )
+    graph.add_node("ask", ask)
+    graph.add_edge("ask", "orchestrator")
     # A model-driven node like the specialists: not retried.
     graph.add_node("review", review)
     graph.add_conditional_edges(
@@ -1472,6 +1513,8 @@ def decision_problem(decision: Decision | FinalDecision) -> str | None:
         return None if decision.answer.strip() else "finished without an answer"
     if isinstance(decision, Decision) and decision.next == "tester":
         return None if decision.command.strip() else "chose tester without a command"
+    if decision.next == "ask":
+        return None if decision.brief.strip() else "chose ask without a question"
     return None if decision.brief.strip() else f"chose {decision.next} without a brief"
 
 
@@ -1490,6 +1533,22 @@ def ask_decision(question: dict) -> dict:
         asked = {
             **question,
             "question": f"{question['question']} (answer approve or reject; got {answer!r})",
+        }
+
+
+def ask_answer(question: dict) -> str:
+    """Pause until the user answers in words; ask again on anything else, for
+    the reason ``ask_decision`` does. ``nexus.resume --message`` sends
+    ``{"answer": <the message>}``."""
+    asked = question
+    while True:
+        answer = interrupt(asked)
+        words = answer.get("answer") if isinstance(answer, dict) else None
+        if isinstance(words, str) and words.strip():
+            return words.strip()
+        asked = {
+            **question,
+            "question": f"{question['question']} (answer in words; got {answer!r})",
         }
 
 

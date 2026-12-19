@@ -20,6 +20,10 @@ the files it wrote this way. You are still asked, and told why, when the batch
 deletes a file, was not reviewed or was faulted by its review, or when the
 project is not in git or held uncommitted changes as the run started.
 
+The team may also pause (exit code 4) with a question it can't settle itself.
+Answer in words: ``python -m nexus.resume --thread <id> --message "..."``; the
+same request then goes on.
+
 A finished team run takes a follow-up on the same thread, e.g. to approve a
 plan it proposed: ``python -m nexus.resume --thread <id> --message "..."``.
 
@@ -42,7 +46,15 @@ from typing import cast
 
 from nexus.errors import InputError
 from nexus.pipelines import ask, team
-from nexus.run import RunResult, load_env, log_handler, open_runs_db, run_pipeline, utf8_output
+from nexus.run import (
+    RunResult,
+    load_env,
+    log_handler,
+    open_runs_db,
+    run_pipeline,
+    utf8_output,
+    wants_words,
+)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -106,6 +118,8 @@ def show(result: RunResult, as_json: bool = False, saved: bool = False) -> int:
         print(json.dumps(asdict(result), indent=2, default=str))
     elif result.status == "completed":
         print(result.state.get("answer", ""))
+    elif result.status == "waiting" and wants_words(result.waiting_for):
+        print(result.waiting_for["question"])
     elif result.status == "waiting":
         asked = result.waiting_for or {}
         print(asked.get("summary", ""))
@@ -146,7 +160,9 @@ def show(result: RunResult, as_json: bool = False, saved: bool = False) -> int:
             file=sys.stderr,
         )
     resume = f"python -m nexus.resume --thread {result.thread_id}"
-    if result.status == "waiting":
+    if result.status == "waiting" and wants_words(result.waiting_for):
+        print(f'Answer: {resume} --message "..."', file=sys.stderr)
+    elif result.status == "waiting":
         print(
             f"Approve: {resume} --decision approve\n"
             f'Reject:  {resume} --decision reject --note "what to change"',

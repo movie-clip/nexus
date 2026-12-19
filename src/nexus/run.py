@@ -59,6 +59,15 @@ RUNS_DB = NEXUS_ROOT / "runs" / "nexus.sqlite"
 EXIT_OK, EXIT_RUN_ERRORS, EXIT_FAILED, EXIT_WAITING = 0, 1, 3, 4
 RETRY_LOGGER = "langgraph.pregel._retry"
 FOLLOW_UP = "follow_up"  # the input field a pipeline declares to take follow-up messages
+# What a paused node asks is its interrupt value. One that is a dict with
+# "kind": QUESTION wants an answer in the user's own words, which resume_pipeline
+# sends as {"answer": <the message>}; any other wants a decision.
+QUESTION = "question"
+
+
+def wants_words(asked: Any) -> bool:
+    """A paused node's question (its interrupt value) takes an answer in words."""
+    return isinstance(asked, dict) and asked.get("kind") == QUESTION
 
 
 @dataclass
@@ -198,9 +207,10 @@ def resume_pipeline(
     message: str | None = None,
 ) -> RunResult:
     """Continue a saved run: answer the question a paused run is waiting on
-    (``decision``), re-run the step a failed run stopped at (nothing given), or
-    send a completed run a follow-up ``message``. ``graph`` defaults to the
-    pipeline recorded with the run.
+    (``decision``, or ``message`` when it asked for an answer in words), re-run
+    the step a failed run stopped at (nothing given), or send a completed run
+    a follow-up ``message``. ``graph`` defaults to the pipeline recorded with
+    the run.
 
     A follow-up is new input on the same thread, LangGraph's way to continue a
     conversation: the graph starts again from START with the saved state and
@@ -212,6 +222,13 @@ def resume_pipeline(
     graph, config = _saved(thread_id, checkpointer, graph, config_file)
     snapshot = graph.get_state(config)
     takes_messages = takes_follow_ups(graph)
+    if snapshot.interrupts and wants_words(snapshot.interrupts[0].value):
+        if message is None:
+            raise InputError(
+                f"thread {thread_id!r} is waiting for an answer in words: use --message"
+            )
+        log.info("resume graph=%s thread=%s with an answer", graph.get_name(), thread_id)
+        return _drive(graph, Command(resume={"answer": message}), config, resumed=True)
     if snapshot.interrupts and decision is None:
         hint = "; answer it first" if message is not None else ""
         raise InputError(f"thread {thread_id!r} is waiting for a decision{hint}")

@@ -33,6 +33,7 @@ request -> orchestrator -+- scout ---------------------------------------------+
               ^          +- reviewer ------------------------------------------+
               |          +- engineer -> review (-> fix -> review) -> (pause: you approve, or none) -> verify +-> report back
               |          +- tester -> (pause unless "auto") -> run ------------+
+              |          +- ask -> (pause: you answer in words) ---------------+
               +----------+- finish -> answer
 ```
 
@@ -109,6 +110,21 @@ request -> orchestrator -+- scout ---------------------------------------------+
   The engineer cannot write inside a `.git` folder, touch
   secrets files, name a file outside the project, run commands, or commit. It
   writes tests only when the request asks for them.
+- **Ask**: when the orchestrator can't go on without a choice that is yours,
+  it pauses the run (exit code 4) with one question, its options and its
+  recommendation. Answer in your own words, and the same request goes on:
+
+  ```sh
+  uv run python -m nexus.resume --thread <id> --message "the player only"
+  ```
+
+  It is told to ask only when the request can be read in ways that lead to
+  different work and nothing in the project settles which, or when the work
+  needs something you didn't ask for; not what a scout can find out, and not
+  to confirm what you already said. A question uses up a round, so a run
+  can't ask without end. With no rounds left it finishes and puts what is
+  still open in the answer, and a request for a plan still ends with the
+  plan: you reply to those with a follow-up.
 - **Verify**: after a batch is written, the project's `verify` commands (for
   impact: `compile`) run at once, without asking, in order, stopping at the
   first failure. The orchestrator reads their reports and can send the
@@ -165,6 +181,8 @@ request -> orchestrator -+- scout ---------------------------------------------+
   uv run python -m nexus.resume --thread <id> --message "go with steps 1-3, no tests"
   ```
 
+  A run waiting for your answer to its own question takes `--message` as that
+  answer instead.
   A run waiting for your approval needs `--decision` first, and a failed run
   needs a plain resume first.
 - Spending is capped three ways:

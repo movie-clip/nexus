@@ -4,9 +4,12 @@
     python -m nexus.resume --thread team-20261007T163000 --decision reject --note "keep it"
     python -m nexus.resume --thread team-20261007T163000          # retry a failed step
     python -m nexus.resume --thread team-20261007T163000 --message "go with steps 1-3"
+    python -m nexus.resume --thread team-20261007T163000 --message "the player only"
     python -m nexus.resume --thread team-20261007T163000 --show     # print it again
 
-A run that paused for approval needs ``--decision``; a run that failed partway
+A run that paused for approval needs ``--decision``; one that paused with a
+question of its own takes the answer as ``--message``, and the same request
+goes on. A run that failed partway
 is continued from the step that failed, keeping everything finished before it.
 A completed team run takes a follow-up ``--message``: the team continues on the
 same thread, with the earlier requests, answers and reports in view.
@@ -42,7 +45,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--thread", required=True, help="the thread id the run printed")
     reply = parser.add_mutually_exclusive_group()
     reply.add_argument("--decision", choices=["approve", "reject"])
-    reply.add_argument("--message", help="a follow-up to a completed run, in plain words")
+    reply.add_argument(
+        "--message",
+        help="in plain words: a follow-up to a completed run, or the answer to a question it asked",
+    )
     reply.add_argument(
         "--show",
         action="store_true",
