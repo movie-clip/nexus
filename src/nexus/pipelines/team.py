@@ -635,10 +635,16 @@ class Limits:
 # price, whatever an earlier request marked, if that reappears unchanged at the
 # start of its own prompt. The mark is the explicit kind, at the end of what
 # the next round sends again; the automatic kind would mark the end of the
-# message, which changes every round. Entries live 5 minutes, the default: in
-# the traced runs up to 2026-12-19, 23 of 25 rounds began within 5 minutes of
-# the round before, and the 1-hour kind costs more to write.
-CACHE_MARK = {"type": "ephemeral"}
+# message, which changes every round. Entries are kept an hour, not the
+# default 5 minutes (the user's choice, 2026-12-20): a round begins when the
+# step before it ends, and a pause for the user's answer or a long build or
+# test run can outlast 5 minutes; then everything written so far would be paid
+# for again. An hour's entry costs 2x the input price to write instead of
+# 1.25x, about 4 cents a run at the sizes seen; in the traced runs up to
+# 2026-12-20, 2 of 29 rounds began more than 5 minutes after the round before.
+# Each read restarts the hour. Only the orchestrator's own message is marked
+# here: a specialist's calls follow each other at once.
+CACHE_MARK = {"type": "ephemeral", "ttl": "1h"}
 
 # A message's content as LangChain takes it: one text, or content blocks.
 Content = str | list[str | dict[str, Any]]

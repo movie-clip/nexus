@@ -28,7 +28,9 @@ from tests.fakes import (
 )
 from tests.test_team import REQUEST, run_team
 
-MARK = {"type": "ephemeral"}  # Anthropic's default lifetime: 5 minutes
+# Kept an hour, not the default 5 minutes: the user's choice (2026-12-20), so a
+# pause for an answer, or a long build, doesn't lose what was written.
+MARK = {"type": "ephemeral", "ttl": "1h"}
 
 
 @pytest.fixture
@@ -190,7 +192,7 @@ def test_the_real_client_sends_the_mark_and_the_cached_tokens_are_priced(project
         "output_tokens": 50,
         "cache_read_input_tokens": 3000,
         "cache_creation_input_tokens": 1500,
-        "cache_creation": {"ephemeral_5m_input_tokens": 1500, "ephemeral_1h_input_tokens": 0},
+        "cache_creation": {"ephemeral_5m_input_tokens": 0, "ephemeral_1h_input_tokens": 1500},
     }
     decision = json.dumps(decide("finish", answer="done"))
     sent: list[dict] = []
@@ -205,5 +207,6 @@ def test_the_real_client_sends_the_mark_and_the_cached_tokens_are_priced(project
     assert [block.get("cache_control") for block in message["content"]] == [MARK, None]
     assert "cache_control" not in body  # not the automatic kind: it would mark the changing end
     price = PRICES["claude-sonnet-5-5"]
-    paid = 40 * price.input + 3000 * price.cache_read + 1500 * price.cache_write + 50 * price.output
+    kept_an_hour = 1500 * price.cache_write_1h  # twice the input price, not 1.25 times
+    paid = 40 * price.input + 3000 * price.cache_read + kept_an_hour + 50 * price.output
     assert result.state["cost_usd"] == pytest.approx(paid / 1_000_000)
