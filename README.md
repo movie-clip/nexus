@@ -414,7 +414,10 @@ The skill (`.claude/skills/nexus-request/SKILL.md`) has the session:
 - start the run in the background; at a pause show you the diff and nexus's
   review with its own reading beside it, and pass on your approve or reject;
 - afterwards check the result itself, do its agreed part (screenshots, for
-  example), and commit, push or open a pull request only when you ask;
+  example), and commit, push or open a pull request only when you ask. On a
+  project set to `changes = "auto"` it shows you the diff of what nexus wrote
+  without asking, and it says when the run's log shows that a specialist ran
+  out of steps or had a search fail;
 - ask whether the run did what you wanted, and append your answer to
   `runs/verdicts.jsonl`.
 
@@ -426,8 +429,14 @@ Only you can start the skill; the session can't start it by itself.
 `python -m nexus` and `python -m nexus.resume` command, `--show` and `--help`
 included: a rule can't tell a free command from a paid one when they differ
 by one flag. Claude Code's docs say such rules match the command's text and
-are not a security boundary. The guard that holds is nexus's own pause:
-nothing is written without an approve decision.
+are not a security boundary. The guard that holds is nexus's own: a batch is
+written only after an approve decision, or, on a project set to
+`changes = "auto"`, after nexus's review under the rules in "Without the
+pause".
+
+The same file switches the `agentic-core` plugin off for this folder, and the
+skill uses no skill or agent from a plugin: the producer directs nexus and
+nothing else. The file grants nothing: no allow rule and no hook.
 
 nexus works the same without the producer. Every command above is one you can
 type yourself. The session needs access to the project's folder (`/add-dir`)

@@ -10,12 +10,13 @@ rules that make Claude Code ask before any nexus command."""
 import json
 import re
 import subprocess
+import typing
 
 import pytest
 
 from nexus import __main__ as nexus_cli
+from nexus import commands, run
 from nexus import resume as resume_cli
-from nexus import run
 from nexus.pipelines import team
 from tests.conftest import ROOT
 from tests.test_revision import needs_git
@@ -207,3 +208,91 @@ def test_the_skill_and_the_settings_are_the_only_claude_code_files_nexus_ships()
         ".claude/settings.json",
         ".claude/skills/nexus-request/SKILL.md",
     ]
+
+
+# --- the skill describes nexus as it is now ----------------------------------------
+
+
+def source(module: str) -> str:
+    return (ROOT / "src" / "nexus" / module).read_text(encoding="utf-8")
+
+
+def test_a_batch_written_without_asking_is_shown_to_the_user_afterwards():
+    """On a project set to `changes = "auto"` no pause may come, so the producer
+    has nothing to pass on; what it owes the user is the diff, after the run."""
+    _, body = skill()
+    assert typing.get_args(commands.ProjectConfig.model_fields["changes"].annotation) == (
+        "ask",
+        "auto",
+    )
+    assert '`changes = "auto"`' in section(body, "1. Find the project")
+    printed = "Written without asking"
+    assert printed in source("__main__.py")
+    (after,) = [
+        line
+        for line in section(body, "7. After the run").splitlines()
+        if line.startswith("- **Show what was written without asking.**")
+    ]
+    assert f'"{printed}"' in after and "`git diff`" in after and "in full" in after
+    assert "no pause" in section(body, "6. Run it")
+
+
+def test_the_reason_a_batch_still_asked_is_passed_on():
+    _, body = skill()
+    printed = "Asked although the project sets"
+    assert printed in source("__main__.py")
+    assert f'"{printed}' in section(body, "6. Run it")
+
+
+def test_a_question_from_nexus_is_one_of_the_pauses():
+    """Since 2026-12-19 a run can wait for an answer in words, which only
+    `--message` gives; `--decision` is refused for it."""
+    _, body = skill()
+    (waiting,) = [
+        line for line in section(body, "6. Run it").splitlines() if line.startswith("- exit 4: ")
+    ]
+    assert "a question" in waiting and "three" in waiting
+    assert "Answer: " in source("__main__.py")  # how nexus prints the way to reply
+    assert "--message '<the answer>'" in section(body, "6. Run it")
+
+
+def test_the_run_log_is_where_the_producer_reads_a_runs_lines():
+    _, body = skill()
+    assert run.run_log_path("some-thread").as_posix().endswith("logs/some-thread/run.log")
+    assert "`runs/logs/<thread>/run.log`" in section(body, "6. Run it")
+    assert "`runs/logs/<thread>/run.log`" in section(body, "7. After the run")
+    (failed,) = [
+        line for line in section(body, "6. Run it").splitlines() if line.startswith("- exit 3: ")
+    ]
+    assert "log file" in failed and "Log: " in source("__main__.py")
+
+
+def test_a_specialist_that_was_cut_short_is_reported():
+    """Both show only in the log: the lines the skill quotes are the ones
+    nexus writes."""
+    _, body = skill()
+    (notes,) = [
+        line
+        for line in section(body, "7. After the run").splitlines()
+        if line.startswith("- **Say what a specialist missed.**")
+    ]
+    # The report's own note also says "step limit of", so the log call is pinned.
+    for call, phrase in (
+        ('log.info("step limit of %d model calls reached', "step limit of"),
+        (
+            'log.warning("%s failed (%s); the agent was told and goes on"',
+            "the agent was told and goes on",
+        ),
+    ):
+        assert call in source("agents.py")
+        assert phrase in call and f'"{phrase}"' in notes
+
+
+def test_uncommitted_work_is_named_before_a_run_on_an_auto_project():
+    _, body = skill()
+    (git_state,) = [
+        line
+        for line in section(body, "2. Look before you write").splitlines()
+        if line.startswith("- **The project's git state:**")
+    ]
+    assert '`changes = "auto"`' in git_state and "asks" in git_state
