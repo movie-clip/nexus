@@ -6,5 +6,8 @@
       "PowerShell(* -m nexus *)",
       "PowerShell(* -m nexus.resume *)"
     ]
+  },
+  "enabledPlugins": {
+    "agentic-core@agentic": false
   }
 }

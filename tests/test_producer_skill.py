@@ -9,6 +9,7 @@ rules that make Claude Code ask before any nexus command."""
 
 import json
 import re
+import subprocess
 
 import pytest
 
@@ -17,10 +18,15 @@ from nexus import resume as resume_cli
 from nexus import run
 from nexus.pipelines import team
 from tests.conftest import ROOT
+from tests.test_revision import needs_git
 
 SKILL = ROOT / ".claude" / "skills" / "nexus-request" / "SKILL.md"
 SETTINGS = ROOT / ".claude" / "settings.json"
 FLAG = re.compile(r"(?<![\w-])--[a-z][a-z-]*")
+
+
+def settings() -> dict:
+    return json.loads(SETTINGS.read_text(encoding="utf-8"))
 
 
 def skill() -> tuple[dict[str, str], str]:
@@ -110,7 +116,9 @@ RULES = [
     "- Never send an approve decision unless the user approved that batch or command",
     "- Never commit, push or open a pull request unless the user asks for it this time.",
     "- Never print a secret,",
+    "- Never put the project's name, its code or text from its files into a web search",
     "- Never change nexus itself",
+    "- Never use a skill or an agent that comes from a plugin.",
 ]
 
 
@@ -158,11 +166,44 @@ def test_claude_code_asks_before_any_nexus_command():
     """Ask rules only restrict, and an ask rule wins over an allow rule (Claude
     Code's permissions docs). Both shells are listed: the docs don't say a Bash
     rule covers the PowerShell tool. No allow rule: this file grants nothing."""
-    permissions = json.loads(SETTINGS.read_text(encoding="utf-8"))["permissions"]
+    permissions = settings()["permissions"]
     assert set(permissions) == {"ask"}
     assert sorted(permissions["ask"]) == [
         "Bash(* -m nexus *)",
         "Bash(* -m nexus.resume *)",
         "PowerShell(* -m nexus *)",
         "PowerShell(* -m nexus.resume *)",
+    ]
+
+
+# --- the producer stays inside this project ---------------------------------------
+
+
+def test_the_settings_file_does_nothing_but_ask_and_keep_one_plugin_out():
+    """The file is read by every Claude Code session started in this folder. It
+    must grant nothing and run nothing: no allow rule, no hook, no environment,
+    no plugin switched on."""
+    assert set(settings()) == {"permissions", "enabledPlugins"}
+    assert settings()["enabledPlugins"] == {"agentic-core@agentic": False}
+
+
+def test_the_users_other_agent_network_is_switched_off_here():
+    """`agentic-core` is the user's own agent network for other projects, with
+    agents named producer, scout and reviewer too. A project's settings rank
+    above the user's (Claude Code's settings docs), so it stays off in this
+    folder even if the user switches it on for themselves."""
+    assert settings()["enabledPlugins"]["agentic-core@agentic"] is False
+    assert not any(settings()["enabledPlugins"].values())
+
+
+@needs_git
+def test_the_skill_and_the_settings_are_the_only_claude_code_files_nexus_ships():
+    """Nothing here reaches outside this repository: no hook, command, agent or
+    second skill that a session would pick up."""
+    listed = subprocess.run(
+        ["git", "ls-files", ".claude"], cwd=ROOT, capture_output=True, check=True
+    )
+    assert listed.stdout.decode().split() == [
+        ".claude/settings.json",
+        ".claude/skills/nexus-request/SKILL.md",
     ]

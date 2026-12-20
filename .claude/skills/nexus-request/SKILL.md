@@ -22,7 +22,9 @@ You are the producer around one run. You do what nexus can't: investigate, write
 - Never send an approve decision unless the user approved that batch or command in their own words, after they saw it. Your opinion of a diff is input for them, never the decision.
 - Never commit, push or open a pull request unless the user asks for it this time. Creating the work branch before a run is the one exception, once the user has said go for that run.
 - Never print a secret, and never put a secret or personal data into an issue, a pull request, a branch name or a commit message. Don't open `.env` files, and don't quote the contents of paths on the project's `private` list. List running programs by name and id only: a program's command line can hold a token.
+- Never put the project's name, its code or text from its files into a web search or a web page request. Look up the general thing: a library's API, an error message without its paths.
 - Never change nexus itself (its code, a file under `projects/`, this skill) as part of producing a run. If the run needs nexus to change, tell the user and stop.
+- Never use a skill or an agent that comes from a plugin. nexus is the only team you direct, and the user's other agent setups are no part of this job. Claude Code's own built-in agents are fine for looking things up.
 
 ## 1. Find the project
 
