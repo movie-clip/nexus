@@ -100,6 +100,9 @@ request -> orchestrator -+- scout ---------------------------------------------+
     from the run's first request, so the run's own changes don't stop it; a
     new run that changes a file still holding the last run's uncommitted
     changes asks.
+  - git would show the change: none of the batch's files is ignored by git
+    (and untracked), and none is in a repository inside the project, such as
+    a submodule. If git can't be asked, you are.
 
   Otherwise the run pauses as above and says which of these stopped it. The
   choice is made once, right after the review, and saved with the run. A run

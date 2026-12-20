@@ -8,8 +8,9 @@ verify = ["compile"]
 
 # The user's choice (2026-12-19): a batch whose review found no problems is
 # written without asking. Still asked: a batch that deletes a file, one that was
-# not reviewed or that its review faulted, and one that changes a file which
-# already held uncommitted changes when the run started.
+# not reviewed or that its review faulted, and one that changes a file where
+# git could not show the change by itself (it already held uncommitted changes
+# when the run started, git ignores it, or it is in a repository of its own).
 changes = "auto"
 
 [commands.compile]

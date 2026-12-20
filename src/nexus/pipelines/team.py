@@ -66,9 +66,10 @@ from nothing; a follow-up request starts without it.
 Where the project's config says ``changes = "auto"`` (``nexus.commands``), a
 batch goes from ``review`` straight to ``apply``, without that pause, when all
 of this holds (``why_asked``): the review's verdict is "ok", the batch deletes
-no file, and the project is a git repository where none of the batch's files
-held uncommitted changes when the run started, so for each of them git shows
-what the run changed and can take it back.
+no file, and the project is a git repository that shows, for each of the
+batch's files, what the run changed, and can take it back: the file held no
+uncommitted changes when the run started, git doesn't ignore it, and it is not
+in a repository inside the project.
 Otherwise the user is asked as above and told what stopped it. ``review``
 makes the choice once and saves it with the review, so a step that is run
 again can't make it differently (LangChain's human-in-the-loop docs ask the
@@ -853,7 +854,10 @@ def why_asked(state: TeamState, verdict: str, batch: list[ChangeDict]) -> list[s
     committed when the run began (the user's own; other files that held such
     changes don't matter, git shows each file by itself). A follow-up counts
     from the run's first request: the run's own changes since then don't stop
-    it.
+    it. Git also can't show a change to a file it ignores, or to one in a
+    repository inside the project (``commands.unseen_by_git``); it is asked
+    about the files nothing else has stopped, and when it can't be asked, the
+    user is.
     """
     reasons = []
     if not verdict:
@@ -881,6 +885,19 @@ def why_asked(state: TeamState, verdict: str, batch: list[ChangeDict]) -> list[s
                 f"the batch changes {', '.join(mixed)}, "
                 "which had uncommitted changes when this run started"
             )
+        rest = {
+            "/".join(PurePosixPath(change["path"]).parts[1:]): change["path"]
+            for change in batch
+            if change["path"] not in mixed
+        }
+        unseen = commands.unseen_by_git(state["project"], list(rest)) if rest else {}
+        if unseen is None:
+            reasons.append("git could not be asked about the batch's files")
+        else:
+            for why in (commands.IN_ANOTHER_REPOSITORY, commands.IGNORED_BY_GIT):
+                files = [rest[file] for file, found in unseen.items() if found == why]
+                if files:
+                    reasons.append(f"the batch changes {', '.join(files)}, {why}")
     return reasons
 
 

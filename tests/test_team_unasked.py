@@ -409,16 +409,147 @@ def test_a_follow_up_still_asks_about_a_file_changed_before_the_run(project, tmp
     )
 
 
+# --- files whose changes git would not show ---------------------------------------------
+
+
+def ignoring(project, *patterns: str) -> None:
+    (project / ".gitignore").write_text("".join(f"{p}\n" for p in ("runs.txt", *patterns)))
+    git(project, "add", ".gitignore")
+    git(project, "commit", "-qm", "ignore more")
+
+
+def writing(*paths: str):
+    calls = [tool_call("write_file", file_path=path, content="made\n") for path in paths]
+    return scripted(*calls, final("Done."))
+
+
+def test_a_batch_that_changes_a_file_git_ignores_is_shown_to_the_user(project, tmp_path):
+    configure(tmp_path, project)
+    ignoring(project, "*.gen.cs", "Build/")
+    engineer = writing("/Build/out/Report.txt", "/Fresh.cs", "/Jump.gen.cs")
+    _, _, result = run(project, tmp_path, engineers=[engineer])
+
+    assert result.state["revision"]["uncommitted"] == []
+    assert asked(result) == "the batch changes /Build/out/Report.txt, /Jump.gen.cs, ignored by git"
+    assert not (project / "Fresh.cs").exists()
+
+
+def test_a_file_git_ignores_that_was_there_before_is_shown_to_the_user(project, tmp_path):
+    configure(tmp_path, project)
+    ignoring(project, "*.local")
+    (project / "Settings.local").write_bytes(b"speed = 10f\r\n")  # git says nothing about it
+    engineer = editing("/Settings.local", "10f", "12f")
+    _, _, result = run(project, tmp_path, engineers=[engineer])
+
+    assert result.state["revision"]["uncommitted"] == []
+    assert asked(result) == "the batch changes /Settings.local, ignored by git"
+
+
+def test_a_file_git_tracks_is_not_ignored_whatever_the_patterns_say(project, tmp_path):
+    configure(tmp_path, project)
+    ignoring(project, "*.cs")  # Jump.cs was committed before: git still shows its changes
+    _, _, result = run(project, tmp_path)
+
+    assert result.status == "completed"
+    assert (project / "Jump.cs").read_bytes() == CHANGED
+
+
+def test_a_batch_that_changes_a_file_in_a_repository_inside_the_project_is_shown_to_the_user(
+    project, tmp_path
+):
+    # A submodule with nothing uncommitted: the project's git shows its folder
+    # at most, never what changed in the file.
+    library = tmp_path / "library"
+    library.mkdir()
+    (library / "Lib.cs").write_bytes(b"class Lib {}\r\n")
+    git(library, "init", "-q")
+    git(library, "config", "core.autocrlf", "false")
+    git(library, "add", ".")
+    git(library, "commit", "-qm", "init")
+    allow = ("-c", "protocol.file.allow=always")
+    git(project, *allow, "submodule", "add", "-q", str(library), "Vendor/lib")
+    git(project, "commit", "-qm", "add the library")
+    configure(tmp_path, project)
+    engineer = scripted(
+        tool_call("edit_file", file_path="/Vendor/lib/Lib.cs", old_string="{}", new_string="{ }"),
+        tool_call("edit_file", file_path="/Jump.cs", old_string="10f", new_string="12f"),
+        final("Done."),
+    )
+    _, _, result = run(project, tmp_path, engineers=[engineer])
+
+    assert result.state["revision"]["uncommitted"] == []
+    assert asked(result) == "the batch changes /Vendor/lib/Lib.cs, inside another git repository"
+
+
+def test_a_file_already_named_is_not_named_again(project, tmp_path):
+    # A repository of its own that git doesn't know: reported as new, by its folder.
+    (project / "Draft").mkdir()
+    (project / "Draft" / "Draft.cs").write_bytes(b"class Draft {}\r\n")
+    git(project / "Draft", "init", "-q")
+    configure(tmp_path, project)
+    engineer = editing("/Draft/Draft.cs", "{}", "{ }")
+    _, _, result = run(project, tmp_path, engineers=[engineer])
+
+    assert asked(result) == (
+        "the batch changes /Draft/Draft.cs, which had uncommitted changes when this run started"
+    )
+
+
+def test_when_git_cannot_be_asked_the_user_is(project, tmp_path, monkeypatch):
+    configure(tmp_path, project)
+    monkeypatch.setattr(commands, "unseen_by_git", lambda folder, paths: None)
+    _, _, result = run(project, tmp_path)
+
+    assert asked(result) == "git could not be asked about the batch's files"
+    assert (project / "Jump.cs").read_bytes() == ORIGINAL
+
+
+def test_git_is_asked_about_the_batchs_files_by_their_path_in_the_project(
+    project, tmp_path, monkeypatch
+):
+    configure(tmp_path, project)
+    (project / "Old.cs").write_bytes(OLD + b"// mine\r\n")
+    seen = []
+
+    def unseen(folder, paths):
+        seen.append((str(folder), paths))
+        return {}
+
+    monkeypatch.setattr(commands, "unseen_by_git", unseen)
+    engineer = scripted(
+        tool_call("edit_file", file_path="/Old.cs", old_string="Old {}", new_string="Old { }"),
+        tool_call("write_file", file_path="/Deep/er/New.cs", content="class New {}\n"),
+        tool_call("edit_file", file_path="/Jump.cs", old_string="10f", new_string="12f"),
+        final("Done."),
+    )
+    run(project, tmp_path, engineers=[engineer])
+
+    # /Old.cs already stops the write: git isn't asked about it.
+    assert seen == [(str(project), ["Deep/er/New.cs", "Jump.cs"])]
+
+
+def test_a_project_that_asks_anyway_does_not_ask_git(project, tmp_path, monkeypatch):
+    configure(tmp_path, project, "ask")
+    monkeypatch.setattr(commands, "unseen_by_git", lambda folder, paths: 1 / 0)
+    _, _, result = run(project, tmp_path)
+    assert result.status == "waiting"
+
+
 def started_with(*uncommitted: str) -> team.TeamState:
     revision = {"commit": "c0ffee", "dirty": True, "uncommitted": list(uncommitted)}
-    return cast(team.TeamState, {"revision": revision})
+    return cast(team.TeamState, {"revision": revision, "project": "."})
 
 
 def change(path: str) -> team.ChangeDict:
     return {"path": path, "before": "a", "after": "b"}
 
 
-def test_the_files_are_matched_by_path_not_by_name():
+@pytest.fixture
+def git_sees_all(monkeypatch):
+    monkeypatch.setattr(commands, "unseen_by_git", lambda folder, paths: {})
+
+
+def test_the_files_are_matched_by_path_not_by_name(git_sees_all):
     state = started_with("Editor/Jump.cs", "Jump.cs.meta")
     assert team.why_asked(state, "ok", [change("/Jump.cs"), change("/Runtime/Jump.cs")]) == []
     assert team.why_asked(state, "ok", [change("/Editor/Jump.cs")]) == [
@@ -426,7 +557,7 @@ def test_the_files_are_matched_by_path_not_by_name():
     ]
 
 
-def test_a_folder_git_reports_whole_covers_the_files_in_it():
+def test_a_folder_git_reports_whole_covers_the_files_in_it(git_sees_all):
     # Git names a repository inside the project by its folder, not file by file.
     state = started_with("Vendor/lib/", "Tools/sub")
     for path in ("/Vendor/lib/a.cs", "/Tools/sub/deep/b.cs"):
@@ -437,7 +568,7 @@ def test_a_folder_git_reports_whole_covers_the_files_in_it():
 
 
 @pytest.mark.skipif(os.name != "nt", reason="file names differ by case alone only off Windows")
-def test_on_windows_a_file_is_the_same_file_in_any_case():
+def test_on_windows_a_file_is_the_same_file_in_any_case(git_sees_all):
     state = started_with("Editor/Jump.cs")
     assert team.why_asked(state, "ok", [change("/editor/JUMP.cs")]) == [
         "the batch changes /editor/JUMP.cs, which had uncommitted changes when this run started"

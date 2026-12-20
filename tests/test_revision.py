@@ -214,6 +214,97 @@ def test_without_git_installed_no_file_is_uncommitted(repo, monkeypatch):
     assert commands.uncommitted_files(repo) == []
 
 
+# --- which files' changes git would not show ------------------------------------------
+
+IGNORED, INSIDE = "ignored by git", "inside another git repository"
+
+
+@pytest.fixture
+def ignoring(repo):
+    (repo / ".gitignore").write_text("*.log\nBuild/\n/Only Here.txt\n")
+    git(repo, "add", ".gitignore")
+    git(repo, "commit", "-qm", "ignore")
+    return repo
+
+
+@needs_git
+def test_git_shows_changes_to_files_it_tracks_and_to_new_files(ignoring):
+    assert commands.unseen_by_git(ignoring, ["Jump.cs", "New.cs", "src/deep/New.cs"]) == {}
+    assert commands.unseen_by_git(ignoring, []) == {}
+
+
+@needs_git
+def test_files_git_ignores_are_named_whether_or_not_they_exist(ignoring):
+    (ignoring / "Build").mkdir()
+    (ignoring / "Build" / "out.txt").write_text("built\n")
+    asked = ["Build/out.txt", "Build/new/Ünï code.txt", "Jump.cs", "logs/run.log", "Only Here.txt"]
+    assert commands.unseen_by_git(ignoring, asked) == {
+        "Build/out.txt": IGNORED,
+        "Build/new/Ünï code.txt": IGNORED,
+        "logs/run.log": IGNORED,
+        "Only Here.txt": IGNORED,
+    }
+    assert commands.unseen_by_git(ignoring, ["src/Only Here.txt"]) == {}  # anchored to the top
+
+
+@needs_git
+def test_a_tracked_file_is_shown_even_if_a_pattern_matches_it(ignoring):
+    (ignoring / "Kept.log").write_text("kept\n")
+    git(ignoring, "add", "-f", "Kept.log")
+    git(ignoring, "commit", "-qm", "keep one log")
+    assert commands.unseen_by_git(ignoring, ["Kept.log", "Other.log"]) == {"Other.log": IGNORED}
+
+
+@needs_git
+def test_the_repositorys_own_exclude_file_counts(repo):
+    (repo / ".git" / "info").mkdir(exist_ok=True)
+    (repo / ".git" / "info" / "exclude").write_text("*.mine\n")
+    assert commands.unseen_by_git(repo, ["Notes.mine"]) == {"Notes.mine": IGNORED}
+
+
+@needs_git
+def test_files_in_a_repository_inside_the_folder_are_named(ignoring):
+    (ignoring / "Vendor" / "lib" / "src").mkdir(parents=True)
+    git(ignoring / "Vendor" / "lib", "init", "-q")  # a repository of its own: a .git folder
+    (ignoring / "Sub").mkdir()
+    (ignoring / "Sub" / ".git").write_text("gitdir: ../.git/modules/Sub\n")  # as a submodule has
+
+    asked = ["Vendor/lib/src/A.cs", "Vendor/lib/B.log", "Vendor/C.cs", "Sub/D.cs", "Jump.cs"]
+    assert commands.unseen_by_git(ignoring, asked) == {
+        "Vendor/lib/src/A.cs": INSIDE,
+        "Vendor/lib/B.log": INSIDE,
+        "Sub/D.cs": INSIDE,
+    }
+
+
+@needs_git
+def test_a_folder_inside_a_repository_follows_that_repositorys_rules(ignoring):
+    (ignoring / "game" / "Build").mkdir(parents=True)
+    (ignoring / "game" / ".gitignore").write_text("*.tmp\n")
+    asked = ["Run.cs", "Build/x.txt", "a.tmp", "b.log"]
+    assert commands.unseen_by_git(ignoring / "game", asked) == {
+        "Build/x.txt": IGNORED,
+        "a.tmp": IGNORED,
+        "b.log": IGNORED,
+    }
+
+
+@needs_git
+def test_git_cannot_be_asked_about_a_file_outside_the_repository(repo):
+    assert commands.unseen_by_git(repo, ["../outside.txt"]) is None
+
+
+@needs_git
+def test_git_cannot_be_asked_outside_a_repository_or_when_it_is_not_installed(
+    project, repo, monkeypatch
+):
+    plain = project.parent / "plain"
+    plain.mkdir()
+    assert commands.unseen_by_git(plain, ["Jump.cs"]) is None
+    monkeypatch.setattr(shutil, "which", lambda name: None)
+    assert commands.unseen_by_git(repo, ["Jump.cs"]) is None
+
+
 # --- what a request records ---------------------------------------------------------
 
 

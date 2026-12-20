@@ -43,8 +43,9 @@ batch is written (``nexus.pipelines.team``):
 
 With "auto", a batch whose review found no problems is written at once, unless
 it deletes a file, the project is not a git repository, or it changes a file
-that had uncommitted changes when the run started; then the user is asked, and
-told why.
+where git could not show the change by itself (the file had uncommitted
+changes when the run started, git ignores it, or it is in a repository inside
+the project); then the user is asked, and told why.
 
 Commands run with nexus's own secrets (the names in nexus's ``.env`` and any
 ``ANTHROPIC_*`` variable) removed from their environment, with no input, and
@@ -648,6 +649,49 @@ def uncommitted_files(folder: str | Path) -> list[str]:
             if os.path.normcase(path).startswith(os.path.normcase(under))
         )
     return sorted(files)
+
+
+IGNORED_BY_GIT = "ignored by git"
+IN_ANOTHER_REPOSITORY = "inside another git repository"
+
+
+def unseen_by_git(folder: str | Path, paths: list[str]) -> dict[str, str] | None:
+    """Of these files under a folder (paths from it, with forward slashes),
+    the ones a change to which the folder's git repository would not show,
+    each with why.
+
+    A file is ``IN_ANOTHER_REPOSITORY`` when a folder between it and
+    ``folder`` is a repository of its own or a submodule (it holds a
+    ``.git``): the outer repository then shows that folder at most, never
+    what changed in the file. A file is ``IGNORED_BY_GIT`` when git's ignore
+    rules match it and git doesn't track it; it need not exist yet.
+
+    None when git can't be asked: it isn't installed, the folder isn't in a
+    repository, or git refused a path. Reads only.
+    """
+    git = shutil.which("git")
+    if git is None:
+        return None
+    unseen = {}
+    for path in paths:
+        parts = PurePosixPath(path).parts
+        if any((Path(folder, *parts[:i]) / ".git").exists() for i in range(1, len(parts))):
+            unseen[path] = IN_ANOTHER_REPOSITORY
+    # Git refuses to judge a path inside a submodule, so those are left out.
+    rest = [path for path in paths if path not in unseen]
+    # -z: paths as they are, in and out, each ended by a NUL.
+    asked = subprocess.run(
+        [git, "--no-optional-locks", "check-ignore", "-z", "--stdin"],
+        cwd=folder,
+        input="".join(f"{path}\0" for path in rest).encode(),
+        capture_output=True,
+    )
+    if asked.returncode not in (0, 1):  # 0: some are ignored; 1: none is
+        return None
+    for path in asked.stdout.decode("utf-8", "replace").split("\0"):
+        if path:
+            unseen[path] = IGNORED_BY_GIT
+    return {path: unseen[path] for path in paths if path in unseen}
 
 
 # --- the tester's report ---------------------------------------------------------
