@@ -103,6 +103,7 @@ def test_a_fix_verdict_sends_the_engineer_back_to_its_batch_before_the_user_is_a
         "fix": False,
         "unasked": False,
         "why_asked": "",
+        "mixed": None,
     }
     assert (project / "Jump.cs").read_bytes() == ORIGINAL.encode()  # nothing written yet
 
@@ -192,6 +193,7 @@ def test_there_is_only_one_fix_round_for_a_batch(project):
         "fix": False,
         "unasked": False,
         "why_asked": "",
+        "mixed": None,
     }
     assert "+    float Speed = 13f;" in result.waiting_for["diff"]
 
@@ -271,6 +273,7 @@ def test_no_fix_round_once_the_budget_is_spent(project):
         "fix": False,
         "unasked": False,
         "why_asked": "",
+        "mixed": None,
     }
     assert "+    float Speed = 12f;" in result.waiting_for["diff"]
 
@@ -303,6 +306,7 @@ def test_an_ok_verdict_goes_straight_to_the_user(project):
         "fix": False,
         "unasked": False,
         "why_asked": "",
+        "mixed": None,
     }
 
 

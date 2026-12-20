@@ -7,10 +7,12 @@ the request is done and ask only what it can't decide).
 
 Now a project's config may say ``changes = "auto"``. A batch is then written
 at once when its review found no problems, it deletes no file, and the project
-is a git repository where none of the batch's files had uncommitted changes
-when the run started; otherwise the run pauses as before and says why. (Until
-2026-12-20 any uncommitted change in the project made every batch ask; the
-first real run on impact paused for that, over the user's own notes.) The
+is a git repository where none of the batch's files holds uncommitted changes
+that the run did not make itself; otherwise the run pauses as before and says
+why. (Until 2026-12-20 any uncommitted change in the project made every batch
+ask; the first real run on impact paused for that, over the user's own notes.
+Until later that day git was asked once, when the run began, so a file changed
+after that counted as clean: in a follow-up, or while the run worked.) The
 choice is made once, right after the review, and saved with the run. Scripted
 models and a fake check command: no API calls.
 """
@@ -321,14 +323,14 @@ def test_every_reason_is_named(project, tmp_path):
 
     assert asked(result) == (
         "the batch was not reviewed; the batch deletes /Old.cs; "
-        "the batch changes /Old.cs, which had uncommitted changes when this run started"
+        "the batch changes /Old.cs, which holds uncommitted changes this run did not make"
     )
 
 
-# --- uncommitted changes when the run started ---------------------------------------
+# --- uncommitted changes the run did not make ---------------------------------------
 
 MINE = ORIGINAL + b"// mine, not committed\r\n"
-WHY_JUMP = "the batch changes /Jump.cs, which had uncommitted changes when this run started"
+WHY_JUMP = "the batch changes /Jump.cs, which holds uncommitted changes this run did not make"
 
 
 def editing(path: str, old: str, new: str):
@@ -378,7 +380,7 @@ def test_a_file_git_does_not_know_yet_is_an_uncommitted_change(project, tmp_path
     _, _, result = run(project, tmp_path, engineers=[engineer])
 
     assert asked(result) == (
-        "the batch changes /Drafts/Draft.cs, which had uncommitted changes when this run started"
+        "the batch changes /Drafts/Draft.cs, which holds uncommitted changes this run did not make"
     )
 
 
@@ -395,7 +397,8 @@ def test_a_renamed_file_counts_under_both_of_its_names(project, tmp_path):
 
     assert result.state["revision"]["uncommitted"] == ["Old.cs", "Older.cs"]
     assert asked(result) == (  # /Jump.cs is in the batch too, and is not named
-        "the batch changes /Old.cs, /Older.cs, which had uncommitted changes when this run started"
+        "the batch changes /Old.cs, /Older.cs, "
+        "which holds uncommitted changes this run did not make"
     )
 
 
@@ -407,7 +410,7 @@ def test_a_file_the_user_deleted_is_an_uncommitted_change(project, tmp_path):
     )
     _, _, result = run(project, tmp_path, engineers=[engineer])
     assert asked(result) == (
-        "the batch changes /Old.cs, which had uncommitted changes when this run started"
+        "the batch changes /Old.cs, which holds uncommitted changes this run did not make"
     )
 
 
@@ -474,7 +477,7 @@ def test_a_follow_up_still_asks_about_a_file_changed_before_the_run(project, tmp
     result = resume_pipeline("t", None, open_runs_db(), graph=graph, message="Rename Old")
 
     assert asked(result) == (
-        "the batch changes /Old.cs, which had uncommitted changes when this run started"
+        "the batch changes /Old.cs, which holds uncommitted changes this run did not make"
     )
 
 
@@ -560,7 +563,7 @@ def test_a_file_already_named_is_not_named_again(project, tmp_path):
     _, _, result = run(project, tmp_path, engineers=[engineer])
 
     assert asked(result) == (
-        "the batch changes /Draft/Draft.cs, which had uncommitted changes when this run started"
+        "the batch changes /Draft/Draft.cs, which holds uncommitted changes this run did not make"
     )
 
 
@@ -604,9 +607,26 @@ def test_a_project_that_asks_anyway_does_not_ask_git(project, tmp_path, monkeypa
     assert result.status == "waiting"
 
 
-def started_with(*uncommitted: str) -> team.TeamState:
-    revision = {"commit": "c0ffee", "dirty": True, "uncommitted": list(uncommitted)}
-    return cast(team.TeamState, {"revision": revision, "project": "."})
+def state_with(
+    wrote: dict[str, list[str]] | None = None, commit: str | None = "c0ffee"
+) -> team.TeamState:
+    revision: dict = {"commit": commit, "dirty": True, "uncommitted": []}
+    return cast(team.TeamState, {"revision": revision, "project": ".", "wrote": wrote or {}})
+
+
+@pytest.fixture
+def git_reports(monkeypatch):
+    """Sets what git reports as uncommitted in the project, now."""
+
+    def reports(*paths: str) -> team.TeamState:
+        monkeypatch.setattr(commands, "uncommitted_files", lambda folder: list(paths))
+        return state_with()
+
+    return reports
+
+
+def why(state: team.TeamState, batch: list[team.ChangeDict]) -> list[str]:
+    return team.why_asked(state, "ok", batch, team.mixed_files(state, batch))
 
 
 def change(path: str) -> team.ChangeDict:
@@ -618,29 +638,63 @@ def git_sees_all(monkeypatch):
     monkeypatch.setattr(commands, "unseen_by_git", lambda folder, paths: {})
 
 
-def test_the_files_are_matched_by_path_not_by_name(git_sees_all):
-    state = started_with("Editor/Jump.cs", "Jump.cs.meta")
-    assert team.why_asked(state, "ok", [change("/Jump.cs"), change("/Runtime/Jump.cs")]) == []
-    assert team.why_asked(state, "ok", [change("/Editor/Jump.cs")]) == [
-        "the batch changes /Editor/Jump.cs, which had uncommitted changes when this run started"
+def test_the_files_are_matched_by_path_not_by_name(git_sees_all, git_reports):
+    state = git_reports("Editor/Jump.cs", "Jump.cs.meta")
+    assert why(state, [change("/Jump.cs"), change("/Runtime/Jump.cs")]) == []
+    assert why(state, [change("/Editor/Jump.cs")]) == [
+        "the batch changes /Editor/Jump.cs, which holds uncommitted changes this run did not make"
     ]
 
 
-def test_a_folder_git_reports_whole_covers_the_files_in_it(git_sees_all):
+def test_a_folder_git_reports_whole_covers_the_files_in_it(git_sees_all, git_reports):
     # Git names a repository inside the project by its folder, not file by file.
-    state = started_with("Vendor/lib/", "Tools/sub")
+    state = git_reports("Vendor/lib/", "Tools/sub")
     for path in ("/Vendor/lib/a.cs", "/Tools/sub/deep/b.cs"):
-        assert team.why_asked(state, "ok", [change(path)]) == [
-            f"the batch changes {path}, which had uncommitted changes when this run started"
+        assert why(state, [change(path)]) == [
+            f"the batch changes {path}, which holds uncommitted changes this run did not make"
         ]
-    assert team.why_asked(state, "ok", [change("/Vendor/library.cs"), change("/Tools/s")]) == []
+    assert why(state, [change("/Vendor/library.cs"), change("/Tools/s")]) == []
 
 
 @pytest.mark.skipif(os.name != "nt", reason="file names differ by case alone only off Windows")
-def test_on_windows_a_file_is_the_same_file_in_any_case(git_sees_all):
-    state = started_with("Editor/Jump.cs")
-    assert team.why_asked(state, "ok", [change("/editor/JUMP.cs")]) == [
-        "the batch changes /editor/JUMP.cs, which had uncommitted changes when this run started"
+def test_on_windows_a_file_is_the_same_file_in_any_case(git_sees_all, git_reports):
+    state = git_reports("Editor/Jump.cs")
+    assert why(state, [change("/editor/JUMP.cs")]) == [
+        "the batch changes /editor/JUMP.cs, which holds uncommitted changes this run did not make"
+    ]
+    # ... and so is the record of what the run wrote to it.
+    state["wrote"] = {team.project_file("/Editor/Jump.cs"): [team.fingerprint("a")]}
+    assert why(state, [change("/editor/JUMP.cs")]) == []
+
+
+def test_only_the_text_the_run_wrote_makes_an_uncommitted_file_its_own(git_sees_all, git_reports):
+    state = git_reports("Jump.cs", "Old.cs")
+    state["wrote"] = {
+        team.project_file("/Jump.cs"): [team.fingerprint("earlier"), team.fingerprint("a")],
+        team.project_file("/Old.cs"): [team.fingerprint("something else")],
+        team.project_file("/New.cs"): [team.fingerprint("a")],  # another file's record
+    }
+    assert team.mixed_files(state, [change("/Jump.cs"), change("/Old.cs")]) == ["/Old.cs"]
+    assert why(state, [change("/Jump.cs")]) == []
+    assert why(state, [change("/Jump.cs"), change("/Old.cs")]) == [
+        "the batch changes /Old.cs, which holds uncommitted changes this run did not make"
+    ]
+
+
+def test_when_git_cannot_say_what_is_uncommitted_the_user_is_asked(monkeypatch):
+    monkeypatch.setattr(commands, "uncommitted_files", lambda folder: None)
+    monkeypatch.setattr(commands, "unseen_by_git", lambda folder, paths: 1 / 0)  # not asked twice
+    state = state_with()
+    assert team.mixed_files(state, [change("/Jump.cs")]) is None
+    assert why(state, [change("/Jump.cs")]) == ["git could not be asked about the batch's files"]
+
+
+def test_a_project_outside_git_is_not_asked_about_uncommitted_files(monkeypatch):
+    monkeypatch.setattr(commands, "uncommitted_files", lambda folder: 1 / 0)
+    state = state_with(commit=None)
+    assert team.mixed_files(state, [change("/Jump.cs")]) is None
+    assert why(state, [change("/Jump.cs")]) == [
+        "the project is not in a git repository with a commit"
     ]
 
 
@@ -805,27 +859,201 @@ def test_a_batch_that_could_not_be_written_again_is_not_listed(project, tmp_path
 # --- a follow-up ------------------------------------------------------------------
 
 
-def test_a_follow_up_counts_from_where_the_run_started(project, tmp_path):
-    # The first request leaves its own change uncommitted; the follow-up is
-    # still not asked, because the run began on a clean project.
-    configure(tmp_path, project)
+def two_requests(tmp_path, project, second, between=lambda: None, first=None):
+    """A first request that changes /Jump.cs, then ``between`` (what the user
+    does meanwhile), then a follow-up whose engineer is ``second``."""
     orch = ScriptedOrchestrator(
         decide("engineer", brief=BRIEF),
         FINISH,
-        decide("engineer", brief="Set Speed to 14f."),
-        decide("finish", answer="Speed is now 14."),
+        decide("engineer", brief="The next change."),
+        decide("finish", answer="Done."),
+    )
+    graph = make_graph(tmp_path, orch, [first or edit_jump(), second])
+    start = {"request": REQUEST, "project": str(project)}
+    begun = run_pipeline(graph, "t", start, open_runs_db())
+    between()
+    return begun, resume_pipeline("t", None, open_runs_db(), graph=graph, message="And now this")
+
+
+def test_a_follow_up_is_not_asked_about_the_runs_own_change(project, tmp_path):
+    # The first request leaves its own change uncommitted; the follow-up is
+    # still not asked: the file holds exactly what the run wrote.
+    configure(tmp_path, project)
+    first, result = two_requests(tmp_path, project, edit_jump("12f", "14f"))
+
+    assert first.state["unasked"] == [["/Jump.cs"]]
+    assert result.status == "completed"
+    assert result.state["revision"]["dirty"] is True  # the first request's change
+    assert result.state["revision"]["uncommitted"] == ["Jump.cs"]  # git reports it, all the same
+    assert b"14f" in (project / "Jump.cs").read_bytes()
+    assert result.state["unasked"] == [["/Jump.cs"]]  # this request's only
+
+
+def test_a_follow_up_asks_about_a_file_the_user_changed_since_the_run_began(project, tmp_path):
+    """The gap found on 2026-12-20: git was asked once, when the run began, so
+    a file the user changed between two requests counted as clean and the
+    follow-up wrote into it without a pause."""
+    configure(tmp_path, project)
+    mine = OLD + b"// mine, after the first request\r\n"
+    begun, result = two_requests(
+        tmp_path,
+        project,
+        editing("/Old.cs", "Old {}", "Older {}"),
+        between=lambda: (project / "Old.cs").write_bytes(mine),
+    )
+
+    assert begun.status == "completed" and begun.state["revision"]["uncommitted"] == []
+    assert asked(result) == (
+        "the batch changes /Old.cs, which holds uncommitted changes this run did not make"
+    )
+    assert (project / "Old.cs").read_bytes() == mine
+
+
+def test_a_follow_up_asks_when_the_user_changed_the_file_the_run_wrote(project, tmp_path):
+    configure(tmp_path, project)
+    mine = CHANGED + b"// mine, on top of the run's change\r\n"
+    _, result = two_requests(
+        tmp_path,
+        project,
+        edit_jump("12f", "14f"),
+        between=lambda: (project / "Jump.cs").write_bytes(mine),
+    )
+
+    assert asked(result) == WHY_JUMP
+    assert (project / "Jump.cs").read_bytes() == mine
+
+
+def test_a_file_the_user_committed_since_the_run_began_no_longer_asks(project, tmp_path):
+    configure(tmp_path, project)
+    (project / "Old.cs").write_bytes(OLD + b"// mine\r\n")
+
+    def commit():
+        git(project, "add", "Old.cs")
+        git(project, "commit", "-qm", "mine")
+
+    begun, result = two_requests(
+        tmp_path, project, editing("/Old.cs", "Old {}", "Older {}"), between=commit
+    )
+
+    assert begun.state["revision"]["uncommitted"] == ["Old.cs"]  # when the run began
+    assert result.status == "completed"
+    assert (project / "Old.cs").read_bytes() == b"class Older {}\r\n// mine\r\n"
+
+
+def test_a_file_changed_while_the_run_works_is_asked_about(project, tmp_path):
+    """Another session, or the user, saves the file after the run began and
+    before the engineer reads it."""
+    configure(tmp_path, project)
+    orch = ScriptedOrchestrator(decide("engineer", brief=BRIEF), FINISH)
+
+    def model_for(role):
+        if role == "orchestrator":
+            return orch
+        if role == "review":
+            return reviewing()
+        (project / "Jump.cs").write_bytes(MINE)  # as the engineer is sent
+        return edit_jump()
+
+    graph = team.build(model_for=model_for, projects_dir=tmp_path / "projects").compile(name="team")
+    start = {"request": REQUEST, "project": str(project)}
+    result = run_pipeline(graph, "t", start, open_runs_db())
+
+    assert result.state["revision"]["uncommitted"] == []  # clean when the run began
+    assert asked(result) == WHY_JUMP
+    assert (project / "Jump.cs").read_bytes() == MINE
+
+
+def test_a_file_the_user_was_asked_about_is_asked_about_again(project, tmp_path):
+    """The user's approval of one batch doesn't make their own uncommitted
+    change the run's: git still can't show the two apart."""
+    configure(tmp_path, project)
+    (project / "Jump.cs").write_bytes(MINE)
+    orch = ScriptedOrchestrator(
+        decide("engineer", brief=BRIEF), decide("engineer", brief="And 14f."), FINISH
     )
     graph = make_graph(tmp_path, orch, [edit_jump(), edit_jump("12f", "14f")])
     start = {"request": REQUEST, "project": str(project)}
-    first = run_pipeline(graph, "t", start, open_runs_db())
-    assert first.state["unasked"] == [["/Jump.cs"]]
+    assert asked(run_pipeline(graph, "t", start, open_runs_db())) == WHY_JUMP
 
-    result = resume_pipeline("t", None, open_runs_db(), graph=graph, message="Make it 14")
+    result = resume_pipeline("t", {"decision": "approve"}, open_runs_db(), graph=graph)
+
+    assert b"12f" in (project / "Jump.cs").read_bytes()  # the approved batch was written
+    assert asked(result) == WHY_JUMP
+    assert result.state.get("wrote", {}) == {}
+
+
+def test_a_file_the_run_deleted_can_be_written_again_without_asking(project, tmp_path):
+    """Deleting asks; once the user approved it, the missing file is the run's
+    own change, though git reports it as uncommitted."""
+    configure(tmp_path, project)
+    orch = ScriptedOrchestrator(
+        decide("engineer", brief="Remove Old."),
+        decide("engineer", brief="Bring Old back."),
+        FINISH,
+    )
+    deleting = scripted(tool_call("delete", file_path="/Old.cs"), final("Removed."))
+    writing_old = scripted(
+        tool_call("write_file", file_path="/Old.cs", content="class Old2 {}\n"), final("Back.")
+    )
+    graph = make_graph(tmp_path, orch, [deleting, writing_old])
+    start = {"request": REQUEST, "project": str(project)}
+    assert asked(run_pipeline(graph, "t", start, open_runs_db())) == "the batch deletes /Old.cs"
+
+    result = resume_pipeline("t", {"decision": "approve"}, open_runs_db(), graph=graph)
 
     assert result.status == "completed"
-    assert result.state["revision"]["dirty"] is True  # the first request's change
-    assert b"14f" in (project / "Jump.cs").read_bytes()
-    assert result.state["unasked"] == [["/Jump.cs"]]  # this request's only
+    assert (project / "Old.cs").read_text() == "class Old2 {}\n"
+    assert result.state["unasked"] == [["/Old.cs"]]
+
+
+# --- the record of what the run wrote ---------------------------------------------
+
+
+def test_the_run_keeps_a_fingerprint_of_each_text_it_wrote(project, tmp_path):
+    configure(tmp_path, project)
+    begun, result = two_requests(tmp_path, project, edit_jump("12f", "14f"))
+
+    file = team.project_file("/Jump.cs")
+    assert file == os.path.normcase("Jump.cs")
+    twelve, fourteen = CHANGED.decode(), CHANGED.decode().replace("12f", "14f")
+    assert begun.state["wrote"] == {file: [team.fingerprint(twelve)]}
+    assert result.state["wrote"] == {file: [team.fingerprint(twelve), team.fingerprint(fourteen)]}
+
+
+def test_a_text_written_twice_is_recorded_once(project, tmp_path):
+    configure(tmp_path, project)
+    orch = ScriptedOrchestrator(
+        decide("engineer", brief=BRIEF),
+        decide("engineer", brief="Now 14f."),
+        decide("engineer", brief="Back to 12f."),
+        FINISH,
+    )
+    engineers = [edit_jump(), edit_jump("12f", "14f"), edit_jump("14f", "12f")]
+    graph = make_graph(tmp_path, orch, engineers)
+    start = {"request": REQUEST, "project": str(project)}
+    result = run_pipeline(graph, "t", start, open_runs_db())
+
+    assert result.status == "completed" and (project / "Jump.cs").read_bytes() == CHANGED
+    twelve, fourteen = CHANGED.decode(), CHANGED.decode().replace("12f", "14f")
+    assert result.state["wrote"] == {
+        team.project_file("/Jump.cs"): [team.fingerprint(twelve), team.fingerprint(fourteen)]
+    }
+
+
+def test_a_fingerprint_tells_texts_apart_and_a_missing_file_from_an_empty_one():
+    assert team.fingerprint("a") == team.fingerprint("a") != team.fingerprint("b")
+    assert team.fingerprint(None) != team.fingerprint("")
+    assert team.fingerprint("\udc80") != team.fingerprint("")  # bytes that were not text
+
+
+def test_a_project_that_asks_keeps_no_record(project, tmp_path):
+    """Nothing is written without asking there, and git is not asked at all."""
+    configure(tmp_path, project, "ask")
+    _, graph, _ = run(project, tmp_path)
+    result = resume_pipeline("t", {"decision": "approve"}, open_runs_db(), graph=graph)
+
+    assert (project / "Jump.cs").read_bytes() == CHANGED
+    assert result.state.get("wrote", {}) == {}
 
 
 # --- what the user is shown -------------------------------------------------------

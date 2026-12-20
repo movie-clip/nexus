@@ -67,9 +67,9 @@ Where the project's config says ``changes = "auto"`` (``nexus.commands``), a
 batch goes from ``review`` straight to ``apply``, without that pause, when all
 of this holds (``why_asked``): the review's verdict is "ok", the batch deletes
 no file, and the project is a git repository that shows, for each of the
-batch's files, what the run changed, and can take it back: the file held no
-uncommitted changes when the run started, git doesn't ignore it, and it is not
-in a repository inside the project.
+batch's files, what the run changed, and can take it back: the file holds no
+uncommitted changes but the run's own (``mixed_files``), git doesn't ignore
+it, and it is not in a repository inside the project.
 Otherwise the user is asked as above and told what stopped it. ``review``
 makes the choice once and saves it with the review, so a step that is run
 again can't make it differently (LangChain's human-in-the-loop docs ask the
@@ -110,6 +110,7 @@ and what is still open goes in the answer.
 """
 
 import difflib
+import hashlib
 import logging
 import os
 import tempfile
@@ -545,7 +546,9 @@ class TeamState(BaseState, total=False):
     # is "" and "findings" says why. "fixed": the batch has had its fix round;
     # "fix": a fix round follows this review. "unasked": the batch is written
     # without asking the user; "why_asked": what stopped that, in a project
-    # that allows it (``why_asked``).
+    # that allows it (``why_asked``). "mixed": the batch's files that held
+    # uncommitted changes the run did not make (``mixed_files``), None when
+    # that was not looked up.
     review: dict
     # The last batch the user decided on that wasn't applied: rejected, or
     # approved when a file had changed on disk. With their note:
@@ -563,6 +566,11 @@ class TeamState(BaseState, total=False):
     # The files of each batch the current request wrote without asking the user
     # and the project still holds, oldest first: what the user is told at the end.
     unasked: list[list[str]]
+    # A fingerprint of every text the run wrote to a file that then held the
+    # run's changes alone, by the file's path from the project folder
+    # (``project_file``); kept across follow-ups. How ``mixed_files`` tells the
+    # run's own uncommitted change from somebody else's.
+    wrote: dict[str, list[str]]
     # A verify command that ran and failed with the batch in the project:
     # {"check": its name}, and once it ran again without the batch and did not
     # pass, "again": FAILED or NO_RESULT.
@@ -837,27 +845,64 @@ def review_fix_note(findings: str, staged: list[str], skipped: list[str]) -> str
     return "\n".join(["<review>", *lines, "</review>"])
 
 
-def start_revision(state: TeamState) -> Revision:
-    """Where the project stood when the run began: at its first request."""
-    turns = state.get("turns", [])
-    return turns[0]["revision"] if turns else state["revision"]
+def project_file(path: str) -> str:
+    """A batch's path as the file's path from the project folder, compared as
+    the file system does: on Windows the engineer may name a file in another
+    case than git has it."""
+    return os.path.normcase("/".join(PurePosixPath(path).parts[1:]))
 
 
-def why_asked(state: TeamState, verdict: str, batch: list[ChangeDict]) -> list[str]:
+def fingerprint(text: str | None) -> str:
+    """Stands for one text of a file, so the run's record of what it wrote
+    stays small; a file that doesn't exist has one of its own."""
+    if text is None:
+        return "absent"
+    return hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()
+
+
+def mixed_files(state: TeamState, batch: list[ChangeDict]) -> list[str] | None:
+    """The batch's files that hold uncommitted changes the run did not make;
+    None when git can't say (it can't be asked, or the project is not in git).
+
+    Git is asked now, not when the run began: until 2026-12-20 a file changed
+    after that, between two requests or while the run worked, counted as
+    clean. A file git reports is the run's own when the text the batch starts
+    from is one the run wrote (``wrote``); ``apply`` writes only onto that
+    text. Any other uncommitted change is somebody else's: the user's, or
+    another program's. Git names a repository inside the project by its
+    folder alone, which then covers every file in it.
+    """
+    if state["revision"]["commit"] is None:
+        return None
+    uncommitted = commands.uncommitted_files(state["project"])
+    if uncommitted is None:
+        return None
+    held = [os.path.normcase(path).rstrip(os.sep) for path in uncommitted]
+    wrote = state.get("wrote", {})
+    mixed = []
+    for change in batch:
+        file = project_file(change["path"])
+        reported = any(file == path or file.startswith(path + os.sep) for path in held)
+        if reported and fingerprint(change["before"]) not in wrote.get(file, []):
+            mixed.append(change["path"])
+    return mixed
+
+
+def why_asked(
+    state: TeamState, verdict: str, batch: list[ChangeDict], mixed: list[str] | None
+) -> list[str]:
     """What stops a batch from being written without asking the user, in a
     project whose config allows that; empty when nothing does.
 
     Each is something a wrong "yes" would make hard to take back or to see:
     a batch nobody checked or that its review faulted, a deleted file, and a
     file where git can't show what the run changed, because the project is
-    not in git at all or the file already held changes that were not
-    committed when the run began (the user's own; other files that held such
-    changes don't matter, git shows each file by itself). A follow-up counts
-    from the run's first request: the run's own changes since then don't stop
-    it. Git also can't show a change to a file it ignores, or to one in a
-    repository inside the project (``commands.unseen_by_git``); it is asked
-    about the files nothing else has stopped, and when it can't be asked, the
-    user is.
+    not in git at all or the file holds changes that were not committed and
+    are not the run's own (``mixed``, from ``mixed_files``; other files that
+    hold such changes don't matter, git shows each file by itself). Git also
+    can't show a change to a file it ignores, or to one in a repository inside
+    the project (``commands.unseen_by_git``); it is asked about the files
+    nothing else has stopped, and when it can't be asked, the user is.
     """
     reasons = []
     if not verdict:
@@ -867,23 +912,15 @@ def why_asked(state: TeamState, verdict: str, batch: list[ChangeDict]) -> list[s
     deleted = [change["path"] for change in batch if change["after"] is None]
     if deleted:
         reasons.append(f"the batch deletes {', '.join(deleted)}")
-    revision = start_revision(state)
-    if revision["commit"] is None:
+    if state["revision"]["commit"] is None:
         reasons.append("the project is not in a git repository with a commit")
+    elif mixed is None:
+        reasons.append("git could not be asked about the batch's files")
     else:
-        # As the file system compares names: on Windows the engineer may name a
-        # file in another case than git has it. Git names a repository inside
-        # the project by its folder alone, which then covers every file in it.
-        held = [os.path.normcase(path).rstrip(os.sep) for path in revision["uncommitted"]]
-        mixed = []
-        for change in batch:
-            file = os.path.normcase("/".join(PurePosixPath(change["path"]).parts[1:]))
-            if any(file == path or file.startswith(path + os.sep) for path in held):
-                mixed.append(change["path"])
         if mixed:
             reasons.append(
                 f"the batch changes {', '.join(mixed)}, "
-                "which had uncommitted changes when this run started"
+                "which holds uncommitted changes this run did not make"
             )
         rest = {
             "/".join(PurePosixPath(change["path"]).parts[1:]): change["path"]
@@ -1143,7 +1180,9 @@ def build(
         # Settled here, once, and saved: apply and the pause only read it.
         project_config = commands.find_config(state["project"], projects_dir)
         allowed = project_config is not None and project_config.changes == "auto"
-        reasons = why_asked(state, verdict, batch) if allowed and not fix_next else []
+        # Asked of git here only: a project that asks anyway has no use for it.
+        mixed = mixed_files(state, batch) if allowed and not fix_next else None
+        reasons = why_asked(state, verdict, batch, mixed) if allowed and not fix_next else []
         if allowed and not fix_next and failed_tools:
             # The review went on without what that call would have shown it.
             reasons.append(f"a tool call failed during the review: {', '.join(failed_tools)}")
@@ -1154,6 +1193,7 @@ def build(
             "fix": fix_next,
             "unasked": allowed and not fix_next and not reasons,
             "why_asked": "; ".join(reasons),
+            "mixed": mixed,
         }
         log.info(
             "review verdict=%s fix=%s unasked=%s", verdict or "none", fix_next, outcome["unasked"]
@@ -1248,6 +1288,19 @@ def build(
             update["applied"] = {"batch": batch, "folders": folders, "unasked": unasked}
             if unasked:
                 update["unasked"] = [*state.get("unasked", []), [c["path"] for c in batch]]
+            # The texts just written are the run's own from here on, except in a
+            # file that also holds somebody else's uncommitted change: that file
+            # keeps asking, approved or not. Where the review did not look that
+            # up, nothing is recorded, and a later batch asks about the file.
+            mixed = state["review"].get("mixed")
+            if mixed is not None:
+                wrote = {file: list(texts) for file, texts in state.get("wrote", {}).items()}
+                for change in batch:
+                    if change["path"] not in mixed:
+                        texts = wrote.setdefault(project_file(change["path"]), [])
+                        if fingerprint(change["after"]) not in texts:
+                            texts.append(fingerprint(change["after"]))
+                update["wrote"] = wrote
         else:
             update["unapplied"] = {
                 "batch": batch,

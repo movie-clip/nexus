@@ -15,6 +15,7 @@ import pytest
 from nexus import __main__ as nexus_cli
 from nexus import commands
 from nexus.pipelines import ask, team
+from nexus.revision import revision_of
 from nexus.run import NEXUS_ROOT, RunResult, open_runs_db, resume_pipeline, run_pipeline
 from tests.fakes import ScriptedOrchestrator, decide, final, scripted
 from tests.test_team_engineer import ORIGINAL, engineer_that_edits, make_graph
@@ -162,7 +163,7 @@ def test_only_files_under_the_folder_are_listed_and_named_from_it(repo):
 
     assert commands.uncommitted_files(repo / "game") == ["New.cs", "src/Run.cs"]
     assert commands.uncommitted_files(repo / "game" / "src") == ["Run.cs"]
-    assert len(commands.uncommitted_files(repo)) == 4
+    assert len(commands.uncommitted_files(repo) or []) == 4
 
 
 @needs_git
@@ -199,19 +200,21 @@ def test_on_windows_git_may_know_the_folder_in_another_case(repo):
 @needs_git
 def test_a_repository_without_a_commit_lists_its_files(project):
     git(project, "init", "-q")
-    assert "Jump.cs" in commands.uncommitted_files(project)
+    assert "Jump.cs" in (commands.uncommitted_files(project) or [])
 
 
 @needs_git
-def test_a_folder_that_is_not_a_repository_has_no_uncommitted_files(project):
-    assert commands.uncommitted_files(project) == []
+def test_in_a_folder_that_is_not_a_repository_git_cannot_say(project):
+    # None, not an empty list: "nothing uncommitted" would be a claim.
+    assert commands.uncommitted_files(project) is None
+    assert revision_of(str(project))["uncommitted"] == []  # the record names no file
 
 
 @needs_git
-def test_without_git_installed_no_file_is_uncommitted(repo, monkeypatch):
+def test_without_git_installed_git_cannot_say(repo, monkeypatch):
     (repo / "Jump.cs").write_text("class Jump {}\n")
     monkeypatch.setattr(shutil, "which", lambda name: None)
-    assert commands.uncommitted_files(repo) == []
+    assert commands.uncommitted_files(repo) is None
 
 
 # --- which files' changes git would not show ------------------------------------------

@@ -49,7 +49,7 @@ def revision_of(project: str) -> Revision:
     return {
         "commit": commit,
         "dirty": dirty,
-        "uncommitted": commands.uncommitted_files(project),
+        "uncommitted": commands.uncommitted_files(project) or [],
         "nexus_commit": nexus_commit,
         "nexus_dirty": nexus_dirty,
     }

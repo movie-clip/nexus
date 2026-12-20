@@ -122,6 +122,7 @@ def test_a_batch_is_reviewed_before_the_user_is_asked(project):
         "fix": False,
         "unasked": False,
         "why_asked": "",
+        "mixed": None,
     }
     assert (project / "Jump.cs").read_bytes() == ORIGINAL.encode()  # nothing written yet
 
@@ -281,6 +282,7 @@ def test_a_review_without_a_verdict_is_reported_as_no_review(project, reply, why
         "fix": False,
         "unasked": False,
         "why_asked": "",
+        "mixed": None,
     }
     assert result.state["reports"][-1] == {
         "role": "review",
@@ -462,6 +464,7 @@ def test_the_verdict_is_the_models_structured_output_beside_the_four_read_tools(
         "fix": False,
         "unasked": False,
         "why_asked": "",
+        "mixed": None,
     }
     (request,) = sent
     assert [tool["name"] for tool in request["tools"]] == ["ls", "read_file", "glob", "grep"]

@@ -18,7 +18,6 @@ from nexus import __main__ as nexus_cli
 from nexus import commands, run
 from nexus import resume as resume_cli
 from nexus.pipelines import team
-from nexus.revision import Revision
 from tests.conftest import ROOT
 from tests.test_revision import needs_git
 
@@ -376,20 +375,19 @@ def test_the_user_sees_one_sheet_and_is_asked_only_what_is_theirs():
     assert "only the questions that are theirs" in sheet and "one message" in sheet
 
 
-def test_the_git_check_before_a_follow_up_says_what_nexus_compares_with():
-    """The skill's claim, pinned on the code: in a follow-up nexus still counts
-    uncommitted changes from the run's first request, so a file the user
-    changed after that and didn't commit would be written to without a pause."""
-    first = typing.cast(Revision, {"commit": "a" * 40, "uncommitted": []})
-    later = typing.cast(Revision, {"commit": "a" * 40, "uncommitted": ["Docs/Plan.md"]})
-    state = typing.cast(team.TeamState, {"turns": [{"revision": first}], "revision": later})
-    assert team.start_revision(state) is first
+def test_the_git_check_before_a_follow_up_says_what_nexus_does_with_such_a_file():
+    """Until 2026-12-20 nexus wrote into a file the user had changed between
+    two requests, and the skill had to warn of it. Now nexus asks; the skill
+    says so in the words of the reason nexus gives."""
+    reason = "which holds uncommitted changes this run did not make"
+    assert reason in source("pipelines/team.py")
     _, body = skill()
     (git_state,) = [
         step for step in steps(section(body, QUESTIONS)) if "**Look at the project's git" in step
     ]
-    assert "when the run began" in git_state and "commit" in git_state
-    assert "without a pause" in git_state
+    assert reason.removeprefix("which ").replace("this run", "the run") in git_state
+    assert "asks instead of being written" in git_state
+    assert "Committing those files" in git_state and "let the user choose" in git_state
     assert "since the run" in git_state and "sort it again" in git_state
 
 

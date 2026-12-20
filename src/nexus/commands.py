@@ -599,18 +599,19 @@ def git_revision(folder: str | Path) -> tuple[str | None, bool]:
     return commit or None, bool(status.stdout.strip())
 
 
-def uncommitted_files(folder: str | Path) -> list[str]:
+def uncommitted_files(folder: str | Path) -> list[str] | None:
     """The files under a folder that git reports as holding changes that were
     not committed: changed, staged, deleted, new to git, or renamed (then
     under both names). Paths from the folder, with forward slashes, sorted.
 
     Files elsewhere in the repository are left out, and so are files git
-    ignores. Empty when the folder isn't in a git repository or git isn't
-    installed. Reads only, as ``git_revision``.
+    ignores. None when git can't say: the folder isn't in a git repository,
+    git isn't installed, or the command failed. That is not an empty list,
+    which says no file holds such changes. Reads only, as ``git_revision``.
     """
     git = shutil.which("git")
     if git is None:
-        return []
+        return None
 
     def run(*args: str) -> subprocess.CompletedProcess[bytes]:
         return subprocess.run(
@@ -625,7 +626,7 @@ def uncommitted_files(folder: str | Path) -> list[str]:
     # The folder's place in its repository: "" at the top, else "game/src/".
     prefix = run("rev-parse", "--show-prefix")
     if status.returncode != 0 or prefix.returncode != 0:
-        return []
+        return None
     under = prefix.stdout.decode("utf-8", "replace").rstrip("\r\n")
     entries = status.stdout.decode("utf-8", "replace").split("\0")
     files: set[str] = set()

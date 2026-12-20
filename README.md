@@ -93,14 +93,18 @@ request -> orchestrator -+- scout ---------------------------------------------+
   - its review found no problems, on the first pass or after the fix round,
     and none of the review's searches or reads failed;
   - it deletes no file;
-  - the project is a git repository, and none of the batch's files had
-    uncommitted changes when the run started (changed, staged, deleted, renamed
-    or new to git). For each file it writes, `git diff -- <file>` then shows
-    exactly what the run changed and `git checkout -- <file>` takes it back.
-    Your uncommitted changes in other files don't matter. A follow-up counts
-    from the run's first request, so the run's own changes don't stop it; a
-    new run that changes a file still holding the last run's uncommitted
-    changes asks.
+  - the project is a git repository, and none of the batch's files holds
+    uncommitted changes that this run did not make (changed, staged, deleted,
+    renamed or new to git). For each file it writes, `git diff -- <file>` then
+    shows exactly what the run changed and `git checkout -- <file>` takes it
+    back. Git is asked as the batch is about to be written, so a file you
+    changed after the run began asks too: between two requests, or while the
+    run worked. The run's own changes don't stop it, in a follow-up either: it
+    keeps a fingerprint of each text it wrote, and a file that still holds
+    exactly that is its own. Your uncommitted changes in other files don't
+    matter, and a file you committed in the meantime no longer asks. A file
+    you were asked about keeps asking until you commit it. A new run that
+    changes a file still holding the last run's uncommitted changes asks.
   - git would show the change: none of the batch's files is ignored by git
     (and untracked), and none is in a repository inside the project, such as
     a submodule. If git can't be asked, you are.

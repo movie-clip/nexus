@@ -19,8 +19,8 @@ found no problems is written without that pause, and the run ends by naming
 the files it wrote this way. You are still asked, and told why, when the batch
 deletes a file, was not reviewed or was faulted by its review, when the
 project is not in git, or when the batch changes a file where git could not
-show the change by itself: one that already held uncommitted changes as the
-run started, one git ignores, or one in a repository inside the project.
+show the change by itself: one that holds uncommitted changes the run did not
+make, one git ignores, or one in a repository inside the project.
 
 The team may also pause (exit code 4) with a question it can't settle itself.
 Answer in words: ``python -m nexus.resume --thread <id> --message "..."``; the
