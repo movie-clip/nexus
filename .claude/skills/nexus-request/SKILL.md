@@ -1,6 +1,6 @@
 ---
 name: nexus-request
-description: Produce one nexus run for the user. Investigate the project, write the request, show the command and its cost, start it on the user's go, pass on their approve or reject, check the result and record their verdict. Started only by the user, with /nexus-request.
+description: Produce one nexus run for the user. Investigate the project, write the request, show the command and its cost, start it on the user's go, pass on their approve or reject, answer the questions of nexus that a source can settle and bring the rest to the user, check the result and record their verdict. Started only by the user, with /nexus-request.
 argument-hint: [what to do and in which project]
 disable-model-invocation: true
 ---
@@ -13,13 +13,14 @@ $ARGUMENTS
 
 nexus is the user's own engineering assistant, and this repository is its code. Its agents read a project's files, change them, and run the checks that the project's file under `projects/` allows. They have no git, no GitHub, no browser and no network, and they know only what the request text and the project's files tell them.
 
-You are the producer around one run. You do what nexus can't: investigate, write the request, handle git and GitHub, look at pages in a browser, start the run and read its result. The change to the project's code is nexus's part. The user is building nexus to do the engineering and judges it by its runs, so a run only tells them something if nexus made the change and they made the decisions.
+You are the producer around one run. You do what nexus can't: investigate, write the request, handle git and GitHub, look at pages in a browser, start the run, read its result, and find the answers to its questions that a source can give. The change to the project's code is nexus's part. The user is building nexus to do the engineering and judges it by its runs, so a run only tells them something if nexus made the change and they made the decisions.
 
 ## Rules that always hold
 
 - Never change a file of the target project yourself. If nexus can't make a change, say so and stop; don't make it for nexus.
 - Never start or continue a run without the user's go for that exact command. Every start, decision, follow-up message and retry costs money.
 - Never send an approve decision unless the user approved that batch or command in their own words, after they saw it. Your opinion of a diff is input for them, never the decision.
+- Never answer a question of nexus's from your own opinion. An answer you give needs a source you can name; without one the question is the user's to decide.
 - Never commit, push or open a pull request unless the user asks for it this time. Creating the work branch before a run is the one exception, once the user has said go for that run.
 - Never print a secret, and never put a secret or personal data into an issue, a pull request, a branch name or a commit message. Don't open `.env` files, and don't quote the contents of paths on the project's `private` list. List running programs by name and id only: a program's command line can hold a token.
 - Never put the project's name, its code or text from its files into a web search or a web page request. Look up the general thing: a library's API, an error message without its paths.
@@ -32,6 +33,7 @@ Each file in `projects/*.toml` describes one project. Its `path` says which fold
 
 - If no file matches, stop: nexus has no checks for that project yet, and the user decides whether to add a project file first.
 - Read the file. `verify` lists the commands nexus runs by itself after every approved batch. Each command has an `approval`: `auto` runs without asking, `ask` pauses the run for the user. `changes = "auto"` lets nexus write a batch without asking once its own review found no problems; without that line every batch waits for the user. `private` lists paths nexus's agents can't open or change. The comments say what was left out on purpose and why.
+- **A run that already exists:** when the user names a thread instead of new work, don't write a new request. `uv run python -m nexus.resume --thread <name> --show` prints where it stands and runs nothing. Then go to the part that fits: section 6 for a pause or a failed step, section 7 for questions or decisions left open, section 8 for a finished run.
 
 ## 2. Look before you write
 
@@ -47,8 +49,8 @@ All of this is free and read-only.
 Tell the user who does what:
 
 - **nexus:** reading the code, changing files, running the checks in the project file.
-- **You, as agreed with the user:** the branch before the run; after it, screenshots in a browser, commands the project file doesn't offer, and commit, push or pull request when asked.
-- **The user:** every go, every approve or reject, and anything that needs their accounts.
+- **You, as agreed with the user:** the branch before the run; during it, the answers to nexus's questions that a source can settle; after it, screenshots in a browser, commands the project file doesn't offer, and commit, push or pull request when asked.
+- **The user:** every go, every approve or reject, every decision no source settles, and anything that needs their accounts.
 
 If the work is too big for one request, propose the first request and the follow-ups. A follow-up continues the same thread with new rounds and a new budget.
 
@@ -87,7 +89,7 @@ Then wait for the user's go. A go covers that command only.
 
 Check again that what the user was to do first is done, such as their work committed or a program closed. Then create the agreed branch and start the command in the background: a run takes minutes, longer than a foreground command may. Keep its whole output and its exit code. Every log line of the run also goes to `runs/logs/<thread>/run.log`; read that file when you need the run's lines again. Claude Code asks the user to confirm each nexus command; that prompt is on purpose.
 
-- exit 0: finished. The answer is at the end of the output.
+- exit 0: finished. The answer is at the end of the output. When it leaves decisions open, go to section 7.
 - exit 1: finished, with errors recorded in the run. Report them with the answer.
 - exit 2: refused before it started, for example a flag outside its limits or a thread name that exists. Nothing was spent. Fix the command and show it again.
 - exit 3: failed at a step. The output names the step, the error and the log file. `uv run python -m nexus.resume --thread <name>` retries that step, which costs money, so ask first.
@@ -102,7 +104,7 @@ At a pause for a batch or a command:
 3. Ask: approve or reject. Wait.
 4. Pass the answer on: `uv run python -m nexus.resume --thread <name> --decision approve`, or `uv run python -m nexus.resume --thread <name> --decision reject --note '<what to change>'`, with the note in the user's meaning. Each continues the run, so run it in the background again.
 
-At a pause for a question, nexus prints the question and how to reply. It takes an answer in words, never a decision: `uv run python -m nexus.resume --thread <name> --message '<the answer>'`. Show the user the question as nexus printed it, and wait for their answer.
+At a pause for a question, nexus prints the question and how to reply. It takes an answer in words, never a decision: `uv run python -m nexus.resume --thread <name> --message '<the answer>'`. Don't pass the question straight on and don't answer it straight away: section 7 says how its answer is found.
 
 After a batch is written nexus runs the `verify` commands itself. When one fails, nexus undoes the batch, runs the command again without it, and may write the batch back if the command fails either way. Report what the output says. Don't repair anything yourself.
 
@@ -110,11 +112,28 @@ When rounds or budget ran out with work left, propose a follow-up and ask: `uv r
 
 `uv run python -m nexus.resume --thread <name> --show` prints where a run stands again and runs nothing.
 
-## 7. After the run
+## 7. When nexus has questions
+
+This is for a run that waits with a question, and for a run that finished without doing the work, or part of it, until something is decided: its answer lists open decisions, missing details or things it would not assume. nexus can only look inside the project. You can look further, so you answer what a source can answer, and the user decides the rest. Everything here is free and read-only until the last step.
+
+1. **List every question.** Take them from nexus's own text, in its order and under its numbers, each with nexus's recommendation when it gave one. Don't merge or drop any. `uv run python -m nexus.resume --thread <name> --show` prints the text again.
+2. **Sort each one.** Every question is exactly one of three kinds:
+   - **Checkable:** a fact with one right answer that a source shows: what the project's code does, what a package's source or its official documentation says, what a command of yours prints. Check it yourself. The answer is what the source shows, and you name the source: a file and line, a page, or a command with its output.
+   - **Settled:** a choice already made in a document of the project or in something the user told you. The answer is that passage, quoted, with where it is.
+   - **The user's:** everything else: a design or product choice, a trade-off, a name, a value nobody has written down.
+
+   When you looked and found no source, the question is the user's. When two sources disagree, it is the user's, with both shown. nexus's recommendation is not a source, and neither is yours: a question doesn't become checkable because an answer sounds right. When a source shows a recommendation of nexus's to be wrong, say so, with the source.
+3. **Show one sheet.** One entry per question: the question, nexus's recommendation, the kind, and the answer with its source. For a question that is the user's, give what speaks for each option and which you would choose, marked as your opinion. Then ask the user only the questions that are theirs, all in one message. They can overrule any other answer on the sheet.
+4. **Look at the project's git state again.** In a follow-up nexus still compares with the state the project was in when the run began. A file that was changed after that and is not committed counts as clean: on a project set to `changes = "auto"` nexus would write its change into it without a pause, and git would show the two mixed. Name every such file and ask the user to commit it before the run goes on. When the project has changed since the run, by commits or by uncommitted work, read those changes too: a question they answer is settled now, so sort it again.
+5. **Write the reply.** Write one message for all the questions, under nexus's own numbers. Each answer takes a sentence or two and says who settled it: checked, with the source; settled, with the document; or decided by the user. Then say what to do with them: write the answers into the project's document that should hold them, named by its path, and go on with the work the request asked for. Keep to the request's rule on characters, so the reply fits inside single quotes.
+6. **Show the command, then wait.** `uv run python -m nexus.resume --thread <name> --message '<the reply>'`. Say what it may spend: the answer to a waiting question goes on with the rounds and the budget that request has left, and a follow-up to a finished run gets the run's rounds and budget again. `uv run python -m nexus.resume --thread <name> --show --json` prints both as `max_rounds` and `max_cost_usd`; when one is missing, the default applies. One go covers one continuation.
+7. **When nexus stops with questions again,** go through this section again with the new questions. When a question comes back that the reply already answered, stop and show the user both texts: answering it the same way once more will not help.
+
+## 8. After the run
 
 - **Check the result yourself.** Look at the project's git status and diff: only the expected files changed. Run the `auto` checks again. Read the changed code against the request. Open the logs and result files the output names under `runs/logs/`: nexus's agents can't open them, so whatever nexus says about their contents is unchecked until you look. Then say plainly what was done, what was not, and what you could not check.
 - **Show what was written without asking.** When the output ends with a list of files under "Written without asking", nobody saw those changes before they were written. Show the user the project's `git diff` for those files in full, with your reading of it, before anything else.
 - **Say what a specialist missed.** Search `runs/logs/<thread>/run.log` for "step limit of" (a specialist ran out of model calls and wrote its report early) and "the agent was told and goes on" (a search or a read failed on a file). Tell the user which specialist it was: its report may have gaps.
 - **Do your agreed part,** such as screenshots or timing a command, and show the results.
 - **Commit, push, pull request:** only if the user asks now.
-- **Ask for their verdict:** "Did this run do what you wanted?" Append their answer as one line of JSON to `runs/verdicts.jsonl` with the keys `date`, `thread`, `project`, `request` (its first sentence), `cost_usd` (as nexus printed it), `verdict` (`yes`, `partly` or `no`) and `note` (their words). Record their verdict, not yours. If they don't answer, write nothing.
+- **Ask for their verdict:** "Did this run do what you wanted?" Append their answer as one line of JSON to `runs/verdicts.jsonl` with the keys `date`, `thread`, `project`, `request` (its first sentence), `cost_usd` (as nexus printed it), `verdict` (`yes`, `partly` or `no`) and `note` (their words). When the run had questions, add the key `answers`: one entry per question with `question` (a few words), `by` (`checked`, `settled` or `user`) and `as_nexus_recommended` (true, false, or null when nexus recommended nothing). Record their verdict, not yours. If they don't answer, write nothing.

@@ -18,6 +18,7 @@ from nexus import __main__ as nexus_cli
 from nexus import commands, run
 from nexus import resume as resume_cli
 from nexus.pipelines import team
+from nexus.revision import Revision
 from tests.conftest import ROOT
 from tests.test_revision import needs_git
 
@@ -75,7 +76,14 @@ def test_every_flag_it_names_is_a_real_one(capsys):
         elif re.search(r"-m nexus(?![\w.])", line):
             named["nexus"] |= set(FLAG.findall(line))
     assert named["nexus"] >= {"--project", "--thread", "--budget", "--max-rounds"}
-    assert named["nexus.resume"] == {"--thread", "--decision", "--note", "--message", "--show"}
+    assert named["nexus.resume"] == {
+        "--thread",
+        "--decision",
+        "--note",
+        "--message",
+        "--show",
+        "--json",
+    }
     for command, flags in named.items():
         known = set(FLAG.findall(helps[command]))
         assert flags <= known, (command, flags - known)
@@ -115,6 +123,7 @@ RULES = [
     "- Never change a file of the target project yourself.",
     "- Never start or continue a run without the user's go for that exact command.",
     "- Never send an approve decision unless the user approved that batch or command",
+    "- Never answer a question of nexus's from your own opinion.",
     "- Never commit, push or open a pull request unless the user asks for it this time.",
     "- Never print a secret,",
     "- Never put the project's name, its code or text from its files into a web search",
@@ -150,7 +159,7 @@ def test_what_the_first_real_run_showed_is_in_the_skill():
     assert "Check again" in section(body, "6. Run it").splitlines()[1]
     (check,) = [
         line
-        for line in section(body, "7. After the run").splitlines()
+        for line in section(body, "8. After the run").splitlines()
         if line.startswith("- **Check the result yourself.**")
     ]
     assert "`runs/logs/`" in check
@@ -159,7 +168,7 @@ def test_what_the_first_real_run_showed_is_in_the_skill():
 def test_verdicts_go_to_a_file_git_ignores():
     _, body = skill()
     named = re.findall(r"`([^`]*verdicts\.jsonl)`", body)
-    assert len(named) == 2 and set(named) == {"runs/verdicts.jsonl"}  # read in step 5, written in 7
+    assert len(named) == 2 and set(named) == {"runs/verdicts.jsonl"}  # read in step 5, written in 8
     assert "runs/" in (ROOT / ".gitignore").read_text(encoding="utf-8").splitlines()
 
 
@@ -230,7 +239,7 @@ def test_a_batch_written_without_asking_is_shown_to_the_user_afterwards():
     assert printed in source("__main__.py")
     (after,) = [
         line
-        for line in section(body, "7. After the run").splitlines()
+        for line in section(body, "8. After the run").splitlines()
         if line.startswith("- **Show what was written without asking.**")
     ]
     assert f'"{printed}"' in after and "`git diff`" in after and "in full" in after
@@ -260,7 +269,7 @@ def test_the_run_log_is_where_the_producer_reads_a_runs_lines():
     _, body = skill()
     assert run.run_log_path("some-thread").as_posix().endswith("logs/some-thread/run.log")
     assert "`runs/logs/<thread>/run.log`" in section(body, "6. Run it")
-    assert "`runs/logs/<thread>/run.log`" in section(body, "7. After the run")
+    assert "`runs/logs/<thread>/run.log`" in section(body, "8. After the run")
     (failed,) = [
         line for line in section(body, "6. Run it").splitlines() if line.startswith("- exit 3: ")
     ]
@@ -273,7 +282,7 @@ def test_a_specialist_that_was_cut_short_is_reported():
     _, body = skill()
     (notes,) = [
         line
-        for line in section(body, "7. After the run").splitlines()
+        for line in section(body, "8. After the run").splitlines()
         if line.startswith("- **Say what a specialist missed.**")
     ]
     # The report's own note also says "step limit of", so the log call is pinned.
@@ -296,3 +305,187 @@ def test_uncommitted_work_is_named_before_a_run_on_an_auto_project():
         if line.startswith("- **The project's git state:**")
     ]
     assert '`changes = "auto"`' in git_state and "asks" in git_state
+
+
+# --- when nexus stops with questions -----------------------------------------------
+
+QUESTIONS = "7. When nexus has questions"
+
+
+def steps(text: str) -> list[str]:
+    """The numbered steps of a section, each with the lines under it."""
+    return re.split(r"\n(?=\d+\. \*\*)", text.strip())[1:]
+
+
+def test_the_sections_come_in_the_order_the_work_does():
+    _, body = skill()
+    assert re.findall(r"^## (.+)$", body, flags=re.M) == [
+        "Rules that always hold",
+        "1. Find the project",
+        "2. Look before you write",
+        "3. Split the work",
+        "4. Write the request",
+        "5. Show the user, then wait",
+        "6. Run it",
+        QUESTIONS,
+        "8. After the run",
+    ]
+
+
+def test_the_questions_stage_covers_both_ways_nexus_stops():
+    """A run that waits with a question, and one that finished without doing
+    the work because something is undecided (the real run impact-definitions,
+    2026-12-20: nine decisions, each with nexus's own recommendation)."""
+    _, body = skill()
+    opening = section(body, QUESTIONS).split("\n1. ", 1)[0]
+    assert "waits with a question" in opening
+    assert "finished" in opening and "until something is decided" in opening
+    assert f"section {QUESTIONS[0]}" in section(body, "6. Run it")
+
+
+def test_every_question_is_one_of_three_kinds():
+    _, body = skill()
+    (sort,) = [step for step in steps(section(body, QUESTIONS)) if "**Sort each one.**" in step]
+    kinds = re.findall(r"^   - \*\*(.+?):\*\*", sort, flags=re.M)
+    assert kinds == ["Checkable", "Settled", "The user's"]
+    assert "exactly one" in sort
+
+
+def test_the_producer_answers_only_with_a_source():
+    """The stop means something only while the producer can't wave a question
+    through: no source, or two that disagree, and the question is the user's;
+    nexus's recommendation is not a source."""
+    _, body = skill()
+    (sort,) = [step for step in steps(section(body, QUESTIONS)) if "**Sort each one.**" in step]
+    assert "found no source, the question is the user's" in sort
+    assert "two sources disagree, it is the user's" in sort
+    assert "recommendation is not a source" in sort
+    (rule,) = [
+        line
+        for line in section(body, "Rules that always hold").splitlines()
+        if line.startswith("- Never answer a question of nexus's")
+    ]
+    assert "a source you can name" in rule and "the user's to decide" in rule
+
+
+def test_the_user_sees_one_sheet_and_is_asked_only_what_is_theirs():
+    _, body = skill()
+    (sheet,) = [step for step in steps(section(body, QUESTIONS)) if "**Show one sheet.**" in step]
+    for part in ("the question", "nexus's recommendation", "the kind", "its source", "overrule"):
+        assert part in sheet, part
+    assert "only the questions that are theirs" in sheet and "one message" in sheet
+
+
+def test_the_git_check_before_a_follow_up_says_what_nexus_compares_with():
+    """The skill's claim, pinned on the code: in a follow-up nexus still counts
+    uncommitted changes from the run's first request, so a file the user
+    changed after that and didn't commit would be written to without a pause."""
+    first = typing.cast(Revision, {"commit": "a" * 40, "uncommitted": []})
+    later = typing.cast(Revision, {"commit": "a" * 40, "uncommitted": ["Docs/Plan.md"]})
+    state = typing.cast(team.TeamState, {"turns": [{"revision": first}], "revision": later})
+    assert team.start_revision(state) is first
+    _, body = skill()
+    (git_state,) = [
+        step for step in steps(section(body, QUESTIONS)) if "**Look at the project's git" in step
+    ]
+    assert "when the run began" in git_state and "commit" in git_state
+    assert "without a pause" in git_state
+    assert "since the run" in git_state and "sort it again" in git_state
+
+
+def test_the_reply_is_one_message_that_says_who_settled_what():
+    _, body = skill()
+    (reply,) = [step for step in steps(section(body, QUESTIONS)) if "**Write the reply.**" in step]
+    assert "one message" in reply and "who settled it" in reply
+    assert "write the answers into" in reply  # nexus records them; the producer changes nothing
+    assert "single quotes" in reply
+
+
+def test_one_go_covers_one_continuation_and_the_cost_is_said_first():
+    _, body = skill()
+    (go,) = [step for step in steps(section(body, QUESTIONS)) if "**Show the command" in step]
+    assert "uv run python -m nexus.resume --thread <name> --message '<the reply>'" in go
+    assert "One go covers one continuation" in go
+    # What a follow-up may spend is what the run was started with, again.
+    fields = set(typing.get_type_hints(team.TeamInput))
+    named = set(re.findall(r"`(max_[a-z_]+)`", go))
+    assert named == {"max_rounds", "max_cost_usd"} <= fields
+    assert "--show --json" in go
+    assert "`DEFAULT_MAX_ROUNDS`" not in go  # the defaults are named once, in step 5
+
+
+def test_a_question_that_comes_back_is_not_answered_a_third_time():
+    _, body = skill()
+    (again,) = [step for step in steps(section(body, QUESTIONS)) if "**When nexus stops" in step]
+    assert "comes back" in again and "stop" in again
+
+
+def test_the_stage_has_its_seven_steps_in_order():
+    _, body = skill()
+    titles = re.findall(r"^\d+\. \*\*(.+?)\*\*", section(body, QUESTIONS), flags=re.M)
+    assert titles == [
+        "List every question.",
+        "Sort each one.",
+        "Show one sheet.",
+        "Look at the project's git state again.",
+        "Write the reply.",
+        "Show the command, then wait.",
+        "When nexus stops with questions again,",
+    ]
+
+
+def test_who_answered_what_is_kept_with_the_verdict():
+    """So a run stays usable as a test case of nexus: which of its questions a
+    source could answer, and whether its own recommendation held."""
+    _, body = skill()
+    (verdict,) = [
+        line
+        for line in section(body, "8. After the run").splitlines()
+        if line.startswith("- **Ask for their verdict:**")
+    ]
+    assert "`answers`" in verdict
+    assert re.findall(r"`(checked|settled|user)`", verdict) == ["checked", "settled", "user"]
+    assert "`as_nexus_recommended`" in verdict
+
+
+def test_the_header_says_what_the_skill_now_does():
+    fields, _ = skill()
+    assert "questions" in fields["description"]
+
+
+def test_a_run_that_already_exists_is_picked_up_where_it_stands():
+    """The user may have started the run by hand and call the producer only
+    when it stopped; no new request is written for it."""
+    _, body = skill()
+    (existing,) = [
+        line
+        for line in section(body, "1. Find the project").splitlines()
+        if line.startswith("- **A run that already exists:**")
+    ]
+    assert "uv run python -m nexus.resume --thread <name> --show" in existing
+    assert "don't write a new request" in existing
+    for place in ("section 6", "section 7", "section 8"):
+        assert place in existing
+
+
+def test_the_split_names_who_answers_what():
+    _, body = skill()
+    split = {
+        line.split(":**", 1)[0].removeprefix("- **"): line
+        for line in section(body, "3. Split the work").splitlines()
+        if line.startswith("- **")
+    }
+    assert "a source can settle" in split["You, as agreed with the user"]
+    assert "every decision no source settles" in split["The user"]
+
+
+def test_both_ways_into_the_questions_stage_are_signposted_in_the_run_section():
+    """A finished run that left decisions open, and a pause with a question:
+    neither is passed straight to the user, nor answered straight away."""
+    _, body = skill()
+    lines = section(body, "6. Run it").splitlines()
+    (finished,) = [line for line in lines if line.startswith("- exit 0: ")]
+    assert "decisions open" in finished and "section 7" in finished
+    (asked,) = [line for line in lines if line.startswith("At a pause for a question")]
+    assert "Don't pass the question straight on" in asked
+    assert "don't answer it straight away" in asked and "section 7" in asked

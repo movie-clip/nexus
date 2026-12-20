@@ -413,6 +413,13 @@ The skill (`.claude/skills/nexus-request/SKILL.md`) has the session:
   name, an expected cost and any branch it would create, and wait for your go;
 - start the run in the background; at a pause show you the diff and nexus's
   review with its own reading beside it, and pass on your approve or reject;
+- when nexus stops with questions, or finishes with decisions left open, sort
+  each question: a fact a source can show (the session checks it and names the
+  source), a choice the project's documents already made (it quotes the
+  passage), or a decision that is yours. You get one sheet with every
+  question, nexus's recommendation and the answer found, are asked only what
+  is yours, and one go sends one reply that also has nexus write the answers
+  into the project's document;
 - afterwards check the result itself, do its agreed part (screenshots, for
   example), and commit, push or open a pull request only when you ask. On a
   project set to `changes = "auto"` it shows you the diff of what nexus wrote
@@ -422,8 +429,13 @@ The skill (`.claude/skills/nexus-request/SKILL.md`) has the session:
   `runs/verdicts.jsonl`.
 
 What it never does: change the project's code itself, approve a batch or a
-command on its own, start or continue a run without your go, or change nexus.
-Only you can start the skill; the session can't start it by itself.
+command on its own, answer a question of nexus's without a source it can
+name, start or continue a run without your go, or change nexus. Only you can
+start the skill; the session can't start it by itself.
+
+It also picks up a run you started by hand: name the thread instead of new
+work, as in `/nexus-request thread impact-definitions stopped with open
+decisions`.
 
 `.claude/settings.json` makes Claude Code ask you before every
 `python -m nexus` and `python -m nexus.resume` command, `--show` and `--help`
