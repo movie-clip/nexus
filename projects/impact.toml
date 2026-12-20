@@ -35,6 +35,7 @@ run = [
   "-Platform", "{mode}",
   "-ResultsFile", "{results_file}",
   ["-Filter", "{filter}"],
+  ["{only}"],
 ]
 cwd = "Impact"
 timeout = 1800
@@ -43,6 +44,7 @@ approval = "auto"  # the user's choice; it only writes Unity's Library/ and Logs
 [commands.unity-tests.params]
 mode = { pattern = "EditMode|PlayMode", default = "EditMode", description = "Test platform." }
 filter = { pattern = "[A-Za-z_][A-Za-z0-9_.]*(;[A-Za-z_][A-Za-z0-9_.]*)*", description = "Full names of fixtures or tests, separated by ';', e.g. Impact.EditModeTests.Core.DurationFormatterEditModeTests;Impact.EditModeTests.Crates.CrateSystemEditModeTests. Leave out to run every test on the platform." }
+only = { pattern = "-CoreOnly", description = "Give -CoreOnly to run only the tests in the Core category, which is the project's own test gate; a filter still applies. Leave out to run every test the platform and filter select." }
 
 # Fallback for when the Editor is open: run the tests inside it through the
 # Unity CLI (beta). Not enabled yet; it needs a check with the Editor open:

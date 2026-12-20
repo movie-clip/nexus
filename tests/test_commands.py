@@ -160,6 +160,14 @@ def test_the_impact_config_is_valid():
         assert re.fullmatch(pattern, ok)
     for bad in ["A;", ";A", "A; B", "A;-quit", "A;;B"]:
         assert not re.fullmatch(pattern, bad)
+    # The project's own test gate is its Core category: the script's -CoreOnly
+    # switch. A request for it (2026-12-20) got the whole suite instead.
+    assert ["{only}"] in tests.all_steps[0]
+    only = tests.params["only"]
+    assert only.default is None  # left out unless the orchestrator asks for it
+    assert re.fullmatch(only.pattern, "-CoreOnly")
+    for bad in ["-quit", "-CoreOnly -quit", "CoreOnly", "-coreonly;x", ""]:
+        assert not re.fullmatch(only.pattern, bad)
 
 
 def test_the_portfolio_config_is_valid():
