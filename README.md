@@ -283,16 +283,22 @@ billed per token to your key. Install [ripgrep](https://github.com/BurntSushi/ri
 (`winget install BurntSushi.ripgrep.MSVC`) so searches are fast and skip
 `.gitignore`d folders.
 
+nexus needs Python 3.15 or newer; `uv` installs it by itself (`uv sync`). From
+3.15 on Python reads text as UTF-8 unless told otherwise ("UTF-8 mode"), and
+nexus depends on that: on older Pythons the agents' file search read ripgrep's
+output in the Windows code page, and failed or garbled text on a character
+outside it. nexus refuses to start if the mode is switched off (`PYTHONUTF8=0`
+or `-X utf8=0`).
+
 The layout follows LangGraph's [application structure](https://docs.langchain.com/oss/python/langgraph/application-structure):
 each pipeline is a module exporting a compiled `graph`, listed in `langgraph.json`.
-The same graphs work in two ways:
+The commands:
 
 | | Command | Use it for |
 |---|---|---|
 | **Ask** | `uv run python -m nexus "<request>" --project <path>` | a request in plain text (team by default) |
 | **Resume** | `uv run python -m nexus.resume --thread <id> [--decision approve\|reject \| --message "..." \| --show]` | answer a paused run, retry a failed one, follow up a finished one, or print where a run stands again |
 | **Run** | `uv run python -m nexus.run --pipeline <name>` | any pipeline, inputs via `--set`, result as JSON |
-| **Inspect** | `uv run langgraph dev` | developing: local API and Studio UI to watch and step through runs (in-memory, dev only) |
 
 ## Commands
 
@@ -388,8 +394,6 @@ prints). Setting it up, starting and stopping it:
   To turn it off for one run, set `LANGFUSE_TRACING_ENABLED` to `false` in
   the terminal first (the Langfuse SDK's own switch; the tests set it, so they
   never write to your Langfuse).
-  Only `nexus` and `nexus.run`/`nexus.resume` runs are traced, not runs
-  started in `langgraph dev`.
 - Each start or resume is one trace, named after the pipeline (`team`,
   `team (resume)`). A run and its resumes are grouped under **Sessions** by
   thread id.
@@ -468,7 +472,7 @@ runs/             git-ignored: nexus.sqlite (every run) and logs/ (command outpu
 3. Build a plain `StateGraph(<Name>State, input_schema=<Name>Input)`, add the
    nodes (retries: see the rules below), and export
    `graph = build().compile(name="<name>")` **without** a checkpointer.
-   `langgraph dev` and `nexus.run` each add their own.
+   `nexus.run` adds its own (as LangGraph's Agent Server would).
 4. Add `"<name>": "./src/nexus/pipelines/<name>.py:graph"` to `langgraph.json`.
 
 Rules:

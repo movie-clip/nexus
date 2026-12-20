@@ -135,7 +135,7 @@ def _import_file(path: Path):
     for entry in map(Path, sys.path):
         try:
             names.append(path.relative_to(entry.resolve()).with_suffix("").parts)
-        except (ValueError, OSError):
+        except ValueError, OSError:
             continue
     if names:
         shortest = min(names, key=len)

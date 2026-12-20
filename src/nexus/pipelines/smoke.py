@@ -111,6 +111,6 @@ def build(retry_policy: RetryPolicy = DEFAULT_RETRY) -> StateGraph:
     return graph
 
 
-# Compiled without a checkpointer: `langgraph dev` / Agent Server supply their
-# own, and nexus.run adds one for local runs.
+# Compiled without a checkpointer: nexus.run adds one for local runs (and
+# LangGraph's Agent Server would supply its own).
 graph = build().compile(name="smoke")

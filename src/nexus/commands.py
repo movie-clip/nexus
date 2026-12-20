@@ -113,7 +113,7 @@ class ParamSpec(BaseModel):
     description: str = ""
 
     @model_validator(mode="after")
-    def _check(self) -> "ParamSpec":
+    def _check(self) -> ParamSpec:
         try:
             compiled = re.compile(self.pattern)
         except re.error as exc:
@@ -135,7 +135,7 @@ class CommandSpec(BaseModel):
     params: dict[str, ParamSpec] = {}
 
     @model_validator(mode="after")
-    def _check(self) -> "CommandSpec":
+    def _check(self) -> CommandSpec:
         if (self.run is None) == (self.steps is None):
             raise ValueError("give exactly one of run or steps")
         for step in self.all_steps:
@@ -179,7 +179,7 @@ class ProjectConfig(BaseModel):
     commands: dict[str, CommandSpec] = {}
 
     @model_validator(mode="after")
-    def _check(self) -> "ProjectConfig":
+    def _check(self) -> ProjectConfig:
         Private(tuple(self.private))  # raises ValueError for a pattern it can't use
         for name in self.commands:
             if not re.fullmatch(COMMAND_NAME, name):
@@ -218,12 +218,11 @@ def _folder_of(data: dict) -> str | None:
     """The project folder a config's ``path`` names, as ``find_config`` compares
     it (case-insensitive on Windows); None if it names none."""
     path = data.get("path")
-    if not isinstance(path, str) or not path.strip():
+    # A null character is in no folder's name; Python 3.15 resolves such a path
+    # instead of refusing it, as it resolves every other string.
+    if not isinstance(path, str) or not path.strip() or "\0" in path:
         return None
-    try:
-        return os.path.normcase(Path(path).resolve())
-    except (OSError, ValueError):  # not a name a folder can have
-        return None
+    return os.path.normcase(Path(path).resolve())
 
 
 _warned: set[str] = set()
@@ -545,11 +544,10 @@ def git_snapshot(project: str | Path) -> dict[str, str] | None:
     if result.returncode != 0:
         return None
     root = Path(project).resolve()
-    top = subprocess.run(
-        [git, "rev-parse", "--show-toplevel"], cwd=project, capture_output=True, text=True
-    )
+    top = subprocess.run([git, "rev-parse", "--show-toplevel"], cwd=project, capture_output=True)
     if top.returncode == 0:
-        root = Path(top.stdout.strip()).resolve()
+        # git prints paths in UTF-8, whatever the Windows code page is.
+        root = Path(top.stdout.decode("utf-8", "replace").strip()).resolve()
     snapshot = {}
     entries = result.stdout.decode("utf-8", "replace").split("\0")
     i = 0

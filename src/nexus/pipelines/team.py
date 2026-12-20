@@ -618,7 +618,7 @@ class Limits:
     budget_usd: float
 
     @classmethod
-    def of(cls, state: TeamState) -> "Limits":
+    def of(cls, state: TeamState) -> Limits:
         rounds_left = max(state.get("max_rounds", DEFAULT_MAX_ROUNDS) - rounds_used(state), 0)
         budget = state.get("max_cost_usd", DEFAULT_BUDGET_USD)
         return cls(rounds_left, state.get("cost_usd", 0.0) - turn_start(state)[1], budget)

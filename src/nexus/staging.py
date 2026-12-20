@@ -249,7 +249,7 @@ class StagedBackend(BackendProtocol):
             try:
                 path = self._changeable(change.path)
                 unchanged = _read_raw(self._project_file(path)) == change.before
-            except (PathRefused, UnicodeDecodeError):
+            except PathRefused, UnicodeDecodeError:
                 skipped.append(change.path)
                 continue
             if not unchanged:

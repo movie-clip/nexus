@@ -1,5 +1,6 @@
 """The tester's command layer: config, checking values, running, summarizing."""
 
+import hashlib
 import logging
 import os
 import re
@@ -738,6 +739,25 @@ def test_git_check_reads_renames_as_one_entry(project):
     assert snapshot is not None
     assert list(snapshot) == ["new name.txt"]
     assert snapshot["new name.txt"].startswith("R ")
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="git not installed")
+def test_git_check_reads_a_repository_folder_named_outside_the_windows_code_page(tmp_path):
+    """git prints the repository's folder in UTF-8. Read as cp1252 it named a
+    folder that doesn't exist, and every file's content counted as missing."""
+    repo = tmp_path / "caf\u00e9 \u2014 game"
+    repo.mkdir()
+
+    def git(*args):
+        subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)
+
+    git("init", "-q")
+    (repo / "tracked.txt").write_bytes(b"v1\n")
+    git("add", ".")
+    git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init")
+    (repo / "tracked.txt").write_bytes(b"v2\n")
+    digest = hashlib.sha1(b"v2\n").hexdigest()
+    assert commands.git_snapshot(repo) == {"tracked.txt": f" M:{digest}"}
 
 
 def test_a_step_with_no_time_left_never_starts(project, tmp_path):

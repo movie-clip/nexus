@@ -232,3 +232,26 @@ def test_nothing_can_be_written_through_it(project):
     assert files.upload_files([("/new.bin", b"x")])[0].error == "permission_denied"
     assert not (project / "new.txt").exists()
     assert (project / "src" / "Jump.cs").read_bytes() == b"class Jump {}\n"
+
+
+@pytest.mark.parametrize("ripgrep", [True, False])
+def test_a_search_returns_text_outside_the_windows_code_page(project, monkeypatch, ripgrep):
+    """ripgrep prints UTF-8, and Deep Agents reads it with Python's default
+    encoding. Before UTF-8 mode that was cp1252 on Windows: the warning sign
+    has a byte cp1252 gives no character (the search raised and a real run
+    failed, 2026-12-20), a dash came back as three other characters, and a
+    file with such a letter in its name lost its matches."""
+    if not ripgrep:
+        monkeypatch.setattr("deepagents.backends.filesystem._resolve_ripgrep_path", lambda: None)
+    (project / "docs").mkdir()
+    status = "| core | \u26a0\ufe0f Fragile |\n| shared | \u274c Split \u2014 later |\n"
+    (project / "docs" / "status.md").write_bytes(status.encode())
+    (project / "docs" / "caf\u00e9.md").write_bytes(b"| plain |\n")
+    found = ProjectFiles(project).grep("|", "/docs")
+    assert found.error is None
+    assert found.matches is not None
+    assert sorted((m["path"], m["line"], m["text"]) for m in found.matches) == [
+        ("/docs/caf\u00e9.md", 1, "| plain |"),
+        ("/docs/status.md", 1, "| core | \u26a0\ufe0f Fragile |"),
+        ("/docs/status.md", 2, "| shared | \u274c Split \u2014 later |"),
+    ]

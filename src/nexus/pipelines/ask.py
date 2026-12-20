@@ -89,5 +89,5 @@ def build(
 
 
 # The model is created when a run starts, not at import, so loading this module
-# (tests, langgraph dev) needs no API key.
+# (tests) needs no API key.
 graph = build().compile(name="ask")
