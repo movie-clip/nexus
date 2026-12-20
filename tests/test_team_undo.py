@@ -312,7 +312,9 @@ def test_a_check_that_fails_without_the_batch_too_gets_the_batch_written_again(p
 def test_a_check_that_gives_no_result_the_second_time_gets_the_batch_written_again(
     project, tmp_path
 ):
-    with_check(tmp_path, project, "hangs_the_second_time", timeout=1)
+    # Its first run has to end inside the limit, also on a busy PC, where a
+    # child Python can take more than a second to start.
+    with_check(tmp_path, project, "hangs_the_second_time", timeout=5)
     _, _, result = change_and_approve(project, tmp_path, FINISH)
 
     assert (project / "Jump.cs").read_bytes() == CHANGED

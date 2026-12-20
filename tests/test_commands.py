@@ -78,7 +78,7 @@ TOOL_CONFIG = """\
     [commands.tool]
     description = "Fake tool."
     run = [PYTHON, "tool.py", "{mode}", ["{extra}"]]
-    timeout = 1
+    timeout = 60
     approval = "auto"
 
     [commands.tool.params]
@@ -521,6 +521,10 @@ def test_a_stale_results_file_is_never_reported(config, project, tmp_path):
 
 def test_timeout_kills_the_whole_process_tree(config, project, tmp_path):
     cmd = prep(config, project, tmp_path, mode="hang")
+    # A second, for this test alone: on a busy PC a child Python can take longer
+    # than that to start, which made the other tests of the fake tool time out
+    # now and then while it was the tool's own limit (seen 2026-12-20).
+    cmd = Prepared(**{**cmd.__dict__, "timeout": 1})
     start = time.monotonic()
     outcome = commands.run_prepared(cmd)
     assert outcome.exit_code is None
