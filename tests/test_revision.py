@@ -6,6 +6,7 @@ changes git reports (then the commit alone doesn't reproduce it), and the
 commit of nexus itself. Scripted models: no API calls.
 """
 
+import os
 import shutil
 import subprocess
 
@@ -97,6 +98,122 @@ def test_without_git_installed_there_is_no_commit(repo, monkeypatch):
     assert commands.git_revision(repo) == (None, False)
 
 
+# --- which files hold uncommitted changes ---------------------------------------------
+
+
+@needs_git
+def test_a_clean_repository_has_no_uncommitted_files(repo):
+    assert commands.uncommitted_files(repo) == []
+
+
+@needs_git
+def test_changed_staged_deleted_and_new_files_are_all_uncommitted(repo):
+    for name in ("Staged.cs", "Gone.cs", "sub dir/Deep.cs"):
+        (repo / name).parent.mkdir(exist_ok=True)
+        (repo / name).write_text("class A {}\n")
+    git(repo, "add", ".")
+    git(repo, "commit", "-qm", "more")
+
+    (repo / "Jump.cs").write_text("class Jump {}\n")  # changed
+    (repo / "Staged.cs").write_text("class B {}\n")
+    git(repo, "add", "Staged.cs")
+    (repo / "Gone.cs").unlink()
+    (repo / "sub dir" / "Deep.cs").write_text("class C {}\n")
+    (repo / "new" / "deeper").mkdir(parents=True)
+    (repo / "new" / "deeper" / "Ünï.cs").write_text("class D {}\n")  # git doesn't know it
+
+    assert commands.uncommitted_files(repo) == [
+        "Gone.cs",
+        "Jump.cs",
+        "Staged.cs",
+        "new/deeper/Ünï.cs",
+        "sub dir/Deep.cs",
+    ]
+
+
+@needs_git
+def test_a_renamed_file_is_uncommitted_under_both_names(repo):
+    git(repo, "mv", "Jump.cs", "Leap.cs")
+    assert commands.uncommitted_files(repo) == ["Jump.cs", "Leap.cs"]
+
+
+@needs_git
+def test_a_file_git_ignores_is_not_listed(repo):
+    (repo / ".gitignore").write_text("*.log\n")
+    git(repo, "add", ".gitignore")
+    git(repo, "commit", "-qm", "ignore logs")
+    (repo / "build.log").write_text("noise\n")
+    assert commands.uncommitted_files(repo) == []
+
+
+@needs_git
+def test_only_files_under_the_folder_are_listed_and_named_from_it(repo):
+    (repo / "game" / "src").mkdir(parents=True)
+    (repo / "game" / "src" / "Run.cs").write_text("class Run {}\n")
+    (repo / "gamedata").mkdir()
+    (repo / "gamedata" / "Level.txt").write_text("1\n")
+    git(repo, "add", ".")
+    git(repo, "commit", "-qm", "more")
+
+    (repo / "Jump.cs").write_text("class Jump {}\n")  # above the folder
+    (repo / "gamedata" / "Level.txt").write_text("2\n")  # beside it, its name starts the same
+    (repo / "game" / "src" / "Run.cs").write_text("class Run2 {}\n")
+    (repo / "game" / "New.cs").write_text("class New {}\n")
+
+    assert commands.uncommitted_files(repo / "game") == ["New.cs", "src/Run.cs"]
+    assert commands.uncommitted_files(repo / "game" / "src") == ["Run.cs"]
+    assert len(commands.uncommitted_files(repo)) == 4
+
+
+@needs_git
+def test_a_file_moved_into_the_folder_is_listed_under_its_name_there(repo):
+    (repo / "game").mkdir()
+    git(repo, "mv", "Jump.cs", "game/Jump.cs")
+    assert commands.uncommitted_files(repo / "game") == ["Jump.cs"]
+
+
+@needs_git
+@pytest.mark.skipif(os.name != "nt", reason="a folder answers to any case only on Windows")
+def test_on_windows_the_folder_may_be_given_in_another_case(repo):
+    (repo / "Game").mkdir()
+    (repo / "Game" / "New.cs").write_text("class New {}\n")
+    assert commands.uncommitted_files(str(repo / "gAME")) == ["New.cs"]
+    assert commands.uncommitted_files(str(repo).upper()) == ["Game/New.cs"]
+
+
+@needs_git
+@pytest.mark.skipif(os.name != "nt", reason="a folder answers to any case only on Windows")
+def test_on_windows_git_may_know_the_folder_in_another_case(repo):
+    # Git keeps the name a folder was committed under; the disk may now spell it otherwise.
+    (repo / "game").mkdir()
+    (repo / "game" / "Run.cs").write_text("class Run {}\n")
+    git(repo, "add", ".")
+    git(repo, "commit", "-qm", "more")
+    os.rename(repo / "game", repo / "Game")
+    (repo / "Game" / "Run.cs").write_text("class Run2 {}\n")
+
+    assert commands.uncommitted_files(repo) == ["game/Run.cs"]
+    assert commands.uncommitted_files(repo / "Game") == ["Run.cs"]
+
+
+@needs_git
+def test_a_repository_without_a_commit_lists_its_files(project):
+    git(project, "init", "-q")
+    assert "Jump.cs" in commands.uncommitted_files(project)
+
+
+@needs_git
+def test_a_folder_that_is_not_a_repository_has_no_uncommitted_files(project):
+    assert commands.uncommitted_files(project) == []
+
+
+@needs_git
+def test_without_git_installed_no_file_is_uncommitted(repo, monkeypatch):
+    (repo / "Jump.cs").write_text("class Jump {}\n")
+    monkeypatch.setattr(shutil, "which", lambda name: None)
+    assert commands.uncommitted_files(repo) == []
+
+
 # --- what a request records ---------------------------------------------------------
 
 
@@ -113,6 +230,7 @@ def test_a_request_records_the_project_commit_and_the_nexus_commit(repo):
     assert result.state["revision"] == {
         "commit": head(repo),
         "dirty": False,
+        "uncommitted": [],
         "nexus_commit": nexus_commit,
         "nexus_dirty": nexus_dirty,
     }
@@ -202,6 +320,7 @@ def test_an_ask_request_records_the_project_commit_and_the_nexus_commit(repo):
     assert result.state["revision"] == {
         "commit": head(repo),
         "dirty": False,
+        "uncommitted": [],
         "nexus_commit": nexus_commit,
         "nexus_dirty": nexus_dirty,
     }

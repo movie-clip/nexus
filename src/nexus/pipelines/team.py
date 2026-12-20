@@ -66,8 +66,9 @@ from nothing; a follow-up request starts without it.
 Where the project's config says ``changes = "auto"`` (``nexus.commands``), a
 batch goes from ``review`` straight to ``apply``, without that pause, when all
 of this holds (``why_asked``): the review's verdict is "ok", the batch deletes
-no file, and the project was a git repository with nothing uncommitted when
-the run started, so git shows what the run changed and can take it back.
+no file, and the project is a git repository where none of the batch's files
+held uncommitted changes when the run started, so for each of them git shows
+what the run changed and can take it back.
 Otherwise the user is asked as above and told what stopped it. ``review``
 makes the choice once and saves it with the review, so a step that is run
 again can't make it differently (LangChain's human-in-the-loop docs ask the
@@ -109,11 +110,12 @@ and what is still open goes in the answer.
 
 import difflib
 import logging
+import os
 import tempfile
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from operator import add
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Annotated, Any, Literal, NotRequired, TypedDict
 
 from langchain_core.callbacks import get_usage_metadata_callback
@@ -840,10 +842,12 @@ def why_asked(state: TeamState, verdict: str, batch: list[ChangeDict]) -> list[s
 
     Each is something a wrong "yes" would make hard to take back or to see:
     a batch nobody checked or that its review faulted, a deleted file, and a
-    project where git can't show what the run changed, because it held other
-    uncommitted changes when the run began or is not in git at all. A
-    follow-up counts from the run's first request: the run's own changes
-    since then don't stop it.
+    file where git can't show what the run changed, because the project is
+    not in git at all or the file already held changes that were not
+    committed when the run began (the user's own; other files that held such
+    changes don't matter, git shows each file by itself). A follow-up counts
+    from the run's first request: the run's own changes since then don't stop
+    it.
     """
     reasons = []
     if not verdict:
@@ -856,8 +860,21 @@ def why_asked(state: TeamState, verdict: str, batch: list[ChangeDict]) -> list[s
     revision = start_revision(state)
     if revision["commit"] is None:
         reasons.append("the project is not in a git repository with a commit")
-    elif revision["dirty"]:
-        reasons.append("the project had uncommitted changes when this run started")
+    else:
+        # As the file system compares names: on Windows the engineer may name a
+        # file in another case than git has it. Git names a repository inside
+        # the project by its folder alone, which then covers every file in it.
+        held = [os.path.normcase(path).rstrip(os.sep) for path in revision["uncommitted"]]
+        mixed = []
+        for change in batch:
+            file = os.path.normcase("/".join(PurePosixPath(change["path"]).parts[1:]))
+            if any(file == path or file.startswith(path + os.sep) for path in held):
+                mixed.append(change["path"])
+        if mixed:
+            reasons.append(
+                f"the batch changes {', '.join(mixed)}, "
+                "which had uncommitted changes when this run started"
+            )
     return reasons
 
 

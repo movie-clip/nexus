@@ -92,11 +92,14 @@ request -> orchestrator -+- scout ---------------------------------------------+
   all of this holds:
   - its review found no problems, on the first pass or after the fix round;
   - it deletes no file;
-  - the project was a git repository with nothing uncommitted when the run
-    started, so `git status` and `git diff` show exactly what the run changed
-    and git can take it back. A follow-up counts from the run's first request,
-    so the run's own changes don't stop it; a new run on a project that still
-    holds uncommitted changes asks again.
+  - the project is a git repository, and none of the batch's files had
+    uncommitted changes when the run started (changed, staged, deleted, renamed
+    or new to git). For each file it writes, `git diff -- <file>` then shows
+    exactly what the run changed and `git checkout -- <file>` takes it back.
+    Your uncommitted changes in other files don't matter. A follow-up counts
+    from the run's first request, so the run's own changes don't stop it; a
+    new run that changes a file still holding the last run's uncommitted
+    changes asks.
 
   Otherwise the run pauses as above and says which of these stopped it. The
   choice is made once, right after the review, and saved with the run. A run

@@ -42,8 +42,9 @@ batch is written (``nexus.pipelines.team``):
     changes = "auto"     # "ask" (the default): every batch waits for the user's OK
 
 With "auto", a batch whose review found no problems is written at once, unless
-it deletes a file or the project was not a git repository with nothing
-uncommitted when the run started; then the user is asked, and told why.
+it deletes a file, the project is not a git repository, or it changes a file
+that had uncommitted changes when the run started; then the user is asked, and
+told why.
 
 Commands run with nexus's own secrets (the names in nexus's ``.env`` and any
 ``ANTHROPIC_*`` variable) removed from their environment, with no input, and
@@ -597,6 +598,56 @@ def git_revision(folder: str | Path) -> tuple[str | None, bool]:
     head = run("rev-parse", "--verify", "--quiet", "HEAD")
     commit = head.stdout.decode("ascii", "replace").strip() if head.returncode == 0 else ""
     return commit or None, bool(status.stdout.strip())
+
+
+def uncommitted_files(folder: str | Path) -> list[str]:
+    """The files under a folder that git reports as holding changes that were
+    not committed: changed, staged, deleted, new to git, or renamed (then
+    under both names). Paths from the folder, with forward slashes, sorted.
+
+    Files elsewhere in the repository are left out, and so are files git
+    ignores. Empty when the folder isn't in a git repository or git isn't
+    installed. Reads only, as ``git_revision``.
+    """
+    git = shutil.which("git")
+    if git is None:
+        return []
+
+    def run(*args: str) -> subprocess.CompletedProcess[bytes]:
+        return subprocess.run(
+            [git, "--no-optional-locks", *args],
+            cwd=folder,
+            capture_output=True,
+            stdin=subprocess.DEVNULL,
+        )
+
+    # -z: paths as they are, unquoted; -uall: each new file, not just its folder.
+    status = run("status", "--porcelain=v1", "-z", "-uall")
+    # The folder's place in its repository: "" at the top, else "game/src/".
+    prefix = run("rev-parse", "--show-prefix")
+    if status.returncode != 0 or prefix.returncode != 0:
+        return []
+    under = prefix.stdout.decode("utf-8", "replace").rstrip("\r\n")
+    entries = status.stdout.decode("utf-8", "replace").split("\0")
+    files: set[str] = set()
+    i = 0
+    while i < len(entries):
+        entry = entries[i]
+        i += 1
+        if len(entry) < 4:
+            continue
+        paths = [entry[3:]]
+        if entry[0] in "RC":
+            paths.append(entries[i])  # the name it was renamed or copied from
+            i += 1
+        # Git names files from the top of the repository. Compared as the file
+        # system does: the folder may be given in another case than git has it.
+        files.update(
+            path[len(under) :]
+            for path in paths
+            if os.path.normcase(path).startswith(os.path.normcase(under))
+        )
+    return sorted(files)
 
 
 # --- the tester's report ---------------------------------------------------------

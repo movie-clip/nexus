@@ -17,8 +17,9 @@ project's config (``projects/<name>.toml``) sets that command to run without ask
 A project's config may also say ``changes = "auto"``. Then a batch whose review
 found no problems is written without that pause, and the run ends by naming
 the files it wrote this way. You are still asked, and told why, when the batch
-deletes a file, was not reviewed or was faulted by its review, or when the
-project is not in git or held uncommitted changes as the run started.
+deletes a file, was not reviewed or was faulted by its review, when the
+project is not in git, or when the batch changes a file that already held
+uncommitted changes as the run started.
 
 The team may also pause (exit code 4) with a question it can't settle itself.
 Answer in words: ``python -m nexus.resume --thread <id> --message "..."``; the
