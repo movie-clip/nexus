@@ -3,6 +3,7 @@ run in-process with scripted models (the team graph is swapped for one)."""
 
 import io
 import json
+import logging
 import sys
 
 import pytest
@@ -10,6 +11,7 @@ from langchain_core.runnables import RunnableLambda
 
 from nexus import __main__ as nexus_cli
 from nexus import resume as resume_cli
+from nexus import run as run_cli
 from nexus.pipelines import team
 from tests.fakes import ScriptedOrchestrator, decide, user_text
 from tests.test_team_engineer import ORIGINAL, engineer_that_edits, make_graph
@@ -390,3 +392,160 @@ def test_show_refuses_bad_arguments(cli, capsys, argv, message):
         resume_cli.main(argv)
     assert exit_info.value.code == 2
     assert message in capsys.readouterr().err
+
+
+# --- the run's log file -----------------------------------------------------------
+
+
+@pytest.fixture
+def run_log(isolated_runs_db, caplog):
+    """Where thread ``t`` keeps its log. Log lines at INFO, as the commands set
+    it (under pytest the root logger is already set up, so they don't)."""
+    caplog.set_level(logging.INFO)
+    return isolated_runs_db.parent / "logs" / "t" / "run.log"
+
+
+def test_a_run_keeps_its_log_lines_in_a_file(cli, monkeypatch, project, run_log):
+    """What the console showed can be read again later: nexus logs only to the
+    console otherwise, and a failed run's lines were gone with the window."""
+    use_team(monkeypatch, ScriptedOrchestrator(decide("finish", answer="Done.")))
+    assert run(project) == 0
+    lines = run_log.read_text(encoding="utf-8").splitlines()
+    assert [line.split(" ", 2)[2] for line in lines] == [
+        "nexus.run INFO start graph=team thread=t",
+        "nexus.revision INFO project has no git commit; none recorded for this request",
+        "nexus.run INFO node=begin wrote=['revision']",
+        "nexus.team INFO round=1 next=finish spent=$0.00 reason=because",
+        "nexus.run INFO node=orchestrator wrote=['answer', 'cost_usd', 'verdict']",
+        "nexus.run INFO completed thread=t",
+        "nexus.run INFO this attempt spent $0.0000 in 0 model calls",
+    ]
+    assert all(line[:2] == "20" and line[19] == "," for line in lines)  # the time first
+
+
+def test_a_resume_adds_to_the_same_file_and_a_failure_is_there_in_full(
+    cli, monkeypatch, project, run_log, capsys
+):
+    orch = ScriptedOrchestrator()  # no decisions: the orchestrator step raises
+    use_team(monkeypatch, orch)
+    assert run(project) == 3
+    failed = run_log.read_text(encoding="utf-8")
+    assert (
+        "nexus.run ERROR failed node=orchestrator error=IndexError: pop from empty list" in failed
+    )
+    assert "Traceback (most recent call last):" in failed
+    assert "IndexError: pop from empty list" in failed.splitlines()
+    assert f"Log: {run_log}\n" in capsys.readouterr().err
+
+    orch.decisions.append(decide("finish", answer="Done."))
+    assert resume_cli.main(["--thread", "t"]) == 0
+    both = run_log.read_text(encoding="utf-8")
+    assert both.startswith(failed)
+    assert "nexus.run INFO resume graph=team thread=t" in both[len(failed) :]
+    assert "Log: " not in capsys.readouterr().err  # only a failed run points at it
+
+
+def test_showing_a_run_writes_nothing_to_its_log(cli, monkeypatch, project, run_log, capsys):
+    use_team(monkeypatch, ScriptedOrchestrator())
+    assert run(project) == 3
+    before = run_log.read_bytes()
+    assert resume_cli.main(["--thread", "t", "--show"]) == 3
+    assert run_log.read_bytes() == before
+    assert f"Log: {run_log}\n" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("how", [["--show"], [], ["--decision", "approve"]])
+def test_a_command_that_is_refused_leaves_no_log_behind(cli, monkeypatch, run_log, how):
+    use_team(monkeypatch, ScriptedOrchestrator())
+    with pytest.raises(SystemExit):
+        resume_cli.main(["--thread", "never-ran", *how])
+    assert not run_log.parent.parent.exists()
+
+
+def test_the_log_file_is_let_go_when_the_command_ends(cli, monkeypatch, project, run_log):
+    use_team(monkeypatch, ScriptedOrchestrator())
+    handlers = list(logging.getLogger().handlers)
+    assert run(project) == 3
+    assert logging.getLogger().handlers == handlers
+    run_log.unlink()  # Windows refuses to delete a file that is still open
+
+
+def test_the_log_is_let_go_when_the_run_is_cut_off(cli, monkeypatch, project, run_log):
+    class CutOff(ScriptedOrchestrator):
+        def with_structured_output(self, schema, method: str):
+            def respond(messages):
+                raise KeyboardInterrupt
+
+            return RunnableLambda(respond)
+
+    use_team(monkeypatch, CutOff())
+    handlers = list(logging.getLogger().handlers)
+    with pytest.raises(KeyboardInterrupt):
+        run(project)
+    assert logging.getLogger().handlers == handlers
+    assert "nexus.run INFO start graph=team thread=t" in run_log.read_text(encoding="utf-8")
+
+
+def test_the_log_is_beside_the_runs_command_logs(isolated_runs_db):
+    from nexus import commands
+
+    logs = isolated_runs_db.parent / "logs"
+    assert run_cli.run_log_path("t") == logs / "t" / "run.log"
+    # The same folder name as the command logs use, whatever the thread is called.
+    assert run_cli.run_log_path("a/b:c d") == logs / "a_b_c_d" / "run.log"
+    assert commands.log_stem("a/b:c d", 1, "compile").parent == logs / "a_b_c_d"
+
+
+def test_text_outside_the_windows_code_page_is_logged_as_it_is(cli, monkeypatch, project, run_log):
+    orch = ScriptedOrchestrator(decide("finish", answer="Done.", reason="\u26a0\ufe0f caf\u00e9"))
+    use_team(monkeypatch, orch)
+    assert run(project) == 0
+    assert "reason=\u26a0\ufe0f caf\u00e9\n" in run_log.read_text(encoding="utf-8")
+
+
+# --- a long error -------------------------------------------------------------------
+
+
+class Raises(ScriptedOrchestrator):
+    """An orchestrator whose step raises an error that carries a lot of data,
+    as a decode error carries the bytes it was reading."""
+
+    def with_structured_output(self, schema, method: str):
+        def respond(messages):
+            raise ValueError("misread: " + "0123456789" * 600)
+
+        return RunnableLambda(respond)
+
+
+def test_a_long_error_is_cut_when_it_is_printed(cli, monkeypatch, project, capsys, run_log):
+    """A saved error can hold what the step was reading: a real one printed 6 KB
+    of a project file (2026-12-20). The log file has it in full."""
+    use_team(monkeypatch, Raises())
+    assert run(project) == 3
+    live = capsys.readouterr().err
+    assert resume_cli.main(["--thread", "t", "--show"]) == 3
+    saved = capsys.readouterr().err
+    full = repr(ValueError("misread: " + "0123456789" * 600))
+    assert run_cli.ERROR_SHOWN == 500 and len(full) == 6023
+    assert f"Stopped at step orchestrator: {full[:500]}... (5,523 more characters)\n" in saved
+    assert "0123456789" * 49 not in saved
+    assert "0123456789" * 49 not in live.split("Traceback")[0]
+    assert "0123456789" * 600 in run_log.read_text(encoding="utf-8")  # the traceback, in full
+
+
+def test_a_long_error_is_cut_in_the_json_result_too(cli, monkeypatch, project, capsys):
+    use_team(monkeypatch, Raises())
+    assert run(project, "--json") == 3
+    error = json.loads(capsys.readouterr().out)["error"]
+    full = "ValueError: misread: " + "0123456789" * 600
+    assert error == full[:500] + "... (5,521 more characters)"
+
+
+def test_an_error_that_fits_is_printed_whole(cli, monkeypatch, project, capsys):
+    use_team(monkeypatch, ScriptedOrchestrator())
+    assert run(project) == 3
+    capsys.readouterr()
+    assert resume_cli.main(["--thread", "t", "--show"]) == 3
+    assert "Stopped at step orchestrator: IndexError('pop from empty list')\n" in (
+        capsys.readouterr().err
+    )

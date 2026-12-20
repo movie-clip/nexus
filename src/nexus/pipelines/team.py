@@ -969,15 +969,16 @@ def build(
                 ]
             else:
                 raise ValueError(f"orchestrator {problem}, {1 + MAX_DECISION_FIXES} times")
+        cost = cost_usd(usage.usage_metadata)
         log.info(
             "round=%d next=%s spent=$%.2f reason=%s",
             rounds_used(state) + 1,
             decision.next,
-            limits.spent_usd,
+            limits.spent_usd + cost,  # this request so far, the decision's own calls included
             decision.reason,
         )
 
-        update: dict = {"verdict": decision.next, "cost_usd": cost_usd(usage.usage_metadata)}
+        update: dict = {"verdict": decision.next, "cost_usd": cost}
         if decision.next == "finish":
             update["answer"] = decision.answer
         elif isinstance(decision, Decision) and decision.next == "tester":

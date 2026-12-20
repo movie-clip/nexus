@@ -52,7 +52,9 @@ from nexus.run import (
     RunResult,
     load_env,
     log_handler,
+    logged_to_file,
     open_runs_db,
+    run_log_path,
     run_pipeline,
     utf8_output,
     wants_words,
@@ -104,7 +106,8 @@ def main(argv: list[str] | None = None) -> int:
             inputs[key] = value
     graph = team.graph if args.pipeline == "team" else ask.graph
     try:
-        result = run_pipeline(graph, thread_id, inputs, open_runs_db())
+        with logged_to_file(thread_id):
+            result = run_pipeline(graph, thread_id, inputs, open_runs_db())
     except InputError as exc:
         parser.error(str(exc))
     return show(result, as_json=args.json)
@@ -171,6 +174,7 @@ def show(result: RunResult, as_json: bool = False, saved: bool = False) -> int:
             file=sys.stderr,
         )
     elif result.status == "failed":
+        print(f"Log: {run_log_path(result.thread_id)}", file=sys.stderr)
         print(f"Retry the failed step: {resume}", file=sys.stderr)
     elif result.follow_ups:
         print(f'Reply: {resume} --message "..."', file=sys.stderr)

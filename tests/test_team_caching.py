@@ -17,6 +17,7 @@ from nexus.run import open_runs_db, resume_pipeline, run_pipeline
 from tests import test_team_follow_up as follow_ups
 from tests import test_team_tester as tester
 from tests.fakes import (
+    MODEL,
     ScriptedOrchestrator,
     api_reply,
     claude_replying,
@@ -210,3 +211,30 @@ def test_the_real_client_sends_the_mark_and_the_cached_tokens_are_priced(project
     kept_an_hour = 1500 * price.cache_write_1h  # twice the input price, not 1.25 times
     paid = 40 * price.input + 3000 * price.cache_read + kept_an_hour + 50 * price.output
     assert result.state["cost_usd"] == pytest.approx(paid / 1_000_000)
+
+
+def test_the_round_line_counts_the_decision_that_made_it(project, caplog):
+    """The line said `spent=$0.00` after the orchestrator's first call had cost
+    five cents (2026-12-20): it left out the call that had just ended."""
+    usage = {"input_tokens": 1000, "output_tokens": 2000}
+    decisions = [
+        decide("scout", brief="Find the jump code.", reason="look first"),
+        decide("finish", answer="done", reason="nothing to do"),
+    ]
+    orch = claude_replying(
+        *(api_reply([{"type": "text", "text": json.dumps(d)}], usage=usage) for d in decisions)
+    )
+    scout = scripted(final("Jump.cs has it.", input_tokens=3000, output_tokens=1000))
+    with caplog.at_level("INFO", logger="nexus.team"):
+        result = run_team(project, orch, {"scout": [scout]})
+    assert result.status == "completed"
+    price = PRICES["claude-sonnet-5-5"]
+    decision = (1000 * price.input + 2000 * price.output) / 1_000_000
+    looked = (3000 * PRICES[MODEL].input + 1000 * PRICES[MODEL].output) / 1_000_000
+    assert result.state["cost_usd"] == pytest.approx(2 * decision + looked)
+    # Each amount shows at two decimals, so a missing one changes the line.
+    assert min(decision, looked) >= 0.01
+    assert [r.getMessage() for r in caplog.records if r.name == "nexus.team"] == [
+        f"round=1 next=scout spent=${decision:.2f} reason=look first",
+        f"round=2 next=finish spent=${2 * decision + looked:.2f} reason=nothing to do",
+    ]

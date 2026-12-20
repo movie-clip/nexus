@@ -28,8 +28,11 @@ import io
 import json
 import logging
 import os
+import re
 import sqlite3
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
@@ -58,6 +61,11 @@ CONFIG_FILE = NEXUS_ROOT / "langgraph.json"
 RUNS_DB = NEXUS_ROOT / "runs" / "nexus.sqlite"
 EXIT_OK, EXIT_RUN_ERRORS, EXIT_FAILED, EXIT_WAITING = 0, 1, 3, 4
 RETRY_LOGGER = "langgraph.pregel._retry"
+LOG_FORMAT = "%(asctime)s %(name)s %(levelname)s %(message)s"
+# How much of a step's error is printed. An error can carry what the step was
+# reading: a real one held 6 KB of a project file (2026-12-20). The run's log
+# file has the traceback in full.
+ERROR_SHOWN = 500
 FOLLOW_UP = "follow_up"  # the input field a pipeline declares to take follow-up messages
 # What a paused node asks is its interrupt value. One that is a dict with
 # "kind": QUESTION wants an answer in the user's own words, which resume_pipeline
@@ -96,9 +104,29 @@ class RunResult:
 def runs_db_path() -> Path:
     """``runs/nexus.sqlite``; ``NEXUS_RUNS_DB`` overrides it (the tests use a temporary one).
 
-    Command logs go next to it, in ``logs/``.
+    Logs go next to it, in ``logs/`` (``logs_dir``).
     """
     return Path(os.environ.get("NEXUS_RUNS_DB", RUNS_DB))
+
+
+def logs_dir(thread_id: str) -> Path:
+    """runs/logs/<thread>: a run's log and the output of its commands."""
+    safe_thread = re.sub(r"[^A-Za-z0-9_.-]", "_", thread_id)
+    return runs_db_path().parent / "logs" / safe_thread
+
+
+def run_log_path(thread_id: str) -> Path:
+    """runs/logs/<thread>/run.log: every log line of the run, as the console
+    showed them, each start and resume added to the end."""
+    return logs_dir(thread_id) / "run.log"
+
+
+def shown_error(text: str) -> str:
+    """A step's error as it is printed: whole when short, else its start and
+    how much was left out (``ERROR_SHOWN``)."""
+    if len(text) <= ERROR_SHOWN:
+        return text
+    return f"{text[:ERROR_SHOWN]}... ({len(text) - ERROR_SHOWN:,} more characters)"
 
 
 def open_runs_db(path: Path | None = None) -> SqliteSaver:
@@ -295,7 +323,11 @@ def saved_run(
         "failed",
         snapshot.values,
         failed_node=failed.name if failed else snapshot.next[0],
-        error=str(failed.error) if failed else "the run was cut off before this step finished",
+        error=(
+            shown_error(str(failed.error))
+            if failed
+            else "the run was cut off before this step finished"
+        ),
     )
 
 
@@ -410,7 +442,7 @@ def _stream(
             "failed",
             snapshot.values,
             failed_node=failed.name if failed else None,
-            error=f"{type(exc).__name__}: {exc}",
+            error=shown_error(f"{type(exc).__name__}: {exc}"),
         )
         log.error("failed node=%s error=%s", result.failed_node, result.error, exc_info=exc)
         return result
@@ -459,9 +491,37 @@ def utf8_output() -> None:
 
 def log_handler() -> logging.Handler:
     handler = logging.StreamHandler(sys.stderr)
-    handler.setFormatter(logging.Formatter("%(asctime)s %(name)s %(levelname)s %(message)s"))
+    handler.setFormatter(logging.Formatter(LOG_FORMAT))
     handler.addFilter(OneLineRetries())
     return handler
+
+
+class RunLog(logging.FileHandler):
+    """A run's log file, made with its folder when the first line is written:
+    a command that is refused before the run starts leaves nothing behind."""
+
+    def __init__(self, path: Path) -> None:
+        super().__init__(path, encoding="utf-8", delay=True)
+        self.setFormatter(logging.Formatter(LOG_FORMAT))
+        self.addFilter(OneLineRetries())
+
+    def _open(self) -> io.TextIOWrapper:
+        Path(self.baseFilename).parent.mkdir(parents=True, exist_ok=True)
+        return super()._open()
+
+
+@contextmanager
+def logged_to_file(thread_id: str) -> Iterator[None]:
+    """While a run is started or resumed, its log lines also go to its log file
+    (``run_log_path``): the console's lines are gone with the window."""
+    handler = RunLog(run_log_path(thread_id))
+    root = logging.getLogger()
+    root.addHandler(handler)
+    try:
+        yield
+    finally:
+        root.removeHandler(handler)
+        handler.close()
 
 
 def parse_sets(pairs: list[str]) -> dict[str, str]:
@@ -491,7 +551,8 @@ def main(argv: list[str] | None = None) -> int:
     thread_id = args.thread or f"{args.pipeline}-{datetime.now():%Y%m%dT%H%M%S}"
     try:
         graph = load_graph(args.pipeline)
-        result = run_pipeline(graph, thread_id, parse_sets(args.sets), open_runs_db())
+        with logged_to_file(thread_id):
+            result = run_pipeline(graph, thread_id, parse_sets(args.sets), open_runs_db())
     except InputError as exc:
         parser.error(str(exc))
 

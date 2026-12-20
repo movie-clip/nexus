@@ -83,7 +83,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 
 from nexus.errors import InputError
 from nexus.project_fs import Private
-from nexus.run import NEXUS_ROOT, runs_db_path
+from nexus.run import NEXUS_ROOT, logs_dir
 
 log = logging.getLogger("nexus.commands")
 
@@ -373,8 +373,7 @@ def prepare(
 
 def log_stem(thread_id: str, n: int, name: str) -> Path:
     """runs/logs/<thread>/<n>-<command>; next to the runs database."""
-    safe_thread = re.sub(r"[^A-Za-z0-9_.-]", "_", thread_id)
-    return runs_db_path().parent / "logs" / safe_thread / f"{n}-{name}"
+    return logs_dir(thread_id) / f"{n}-{name}"
 
 
 def _fill(arg: str, values: dict[str, str]) -> str:

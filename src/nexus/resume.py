@@ -28,6 +28,7 @@ from nexus.errors import InputError
 from nexus.run import (
     load_env,
     log_handler,
+    logged_to_file,
     open_runs_db,
     resume_pipeline,
     saved_run,
@@ -67,7 +68,10 @@ def main(argv: list[str] | None = None) -> int:
         if args.show:
             result = saved_run(args.thread, open_runs_db())
         else:
-            result = resume_pipeline(args.thread, decision, open_runs_db(), message=args.message)
+            with logged_to_file(args.thread):
+                result = resume_pipeline(
+                    args.thread, decision, open_runs_db(), message=args.message
+                )
     except InputError as exc:
         parser.error(str(exc))
     return show(result, as_json=args.json, saved=args.show)

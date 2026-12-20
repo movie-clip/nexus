@@ -212,6 +212,11 @@ request -> orchestrator -+- scout ---------------------------------------------+
   step that keeps failing runs out of budget instead of retrying for free. The
   same holds when you stop a run with Ctrl+C. Only a run killed outright (a
   closed terminal, a power cut) loses what its unfinished step spent.
+- Every log line the console shows is also written to
+  `runs/logs/<thread>/run.log`, each start and resume added to the end, with a
+  failed step's traceback in full. A failed run prints the file's path. When a
+  step's error is printed, only its first 500 characters are: an error can
+  carry what the step was reading.
 - **Skills**: the reviewer and engineer carry [Agent Skills](https://agentskills.io)
   from `src/nexus/skills/`, adapted from [mattpocock/skills](https://github.com/mattpocock/skills).
   Reviewer: `code-review` (a Standards pass and a Spec pass, reported apart)
@@ -385,9 +390,10 @@ filter = { pattern = "[A-Za-z_][A-Za-z0-9_.]*", description = "..." }
 
 Runs can be traced to a Langfuse that runs on this PC in Docker: every
 orchestrator decision, every specialist, each model call and tool call, with
-its input and output, tokens and time (a run's dollar cost is what nexus
-prints). Setting it up, starting and stopping it:
-`C:\projects\tools\langfuse\README.md`.
+its input and output, tokens and time. A run's dollar cost is what nexus
+prints: Langfuse prices the orchestrator's one-hour cache entries at the
+five-minute rate, so its total is a cent or two lower per run. Setting it up,
+starting and stopping it: `C:\projects\tools\langfuse\README.md`.
 
 - Tracing is on when `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` and
   `LANGFUSE_BASE_URL` are in nexus's `.env`; comment them out to turn it off.
