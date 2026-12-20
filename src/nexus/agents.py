@@ -23,6 +23,8 @@ from langchain.agents.middleware import (
     AgentMiddleware,
     ModelCallLimitMiddleware,
     ModelRequest,
+    ToolCallRequest,
+    ToolErrorMiddleware,
 )
 from langchain.agents.structured_output import ProviderStrategy, StructuredOutputValidationError
 from langchain_core.callbacks import get_usage_metadata_callback
@@ -189,6 +191,22 @@ LAST_STEP = (
 )
 
 
+# What a read tool may raise over one file and the agent can work around: text
+# that can't be decoded, and the file system's own errors (a locked file, a
+# name too long). Deep Agents' docs: convert the errors the model can recover
+# from to an error message, and let unexpected ones stop the run ("Do not
+# catch what you cannot handle"). Anything else is a fault to be fixed.
+RECOVERABLE = (UnicodeError, OSError)
+
+# The agent is told the kind of error only: the error itself can carry what the
+# tool was reading (LangChain's advice for ``ToolErrorMiddleware``).
+TOOL_FAILED = (
+    "`{tool}` failed inside the tool ({kind}). This call returned nothing, which "
+    "says nothing about the files. Get what you need another way (another tool, a "
+    "narrower path, one file at a time), and say in your report that this call failed."
+)
+
+
 class StepLimit(AgentMiddleware):
     """Cap an agent's model calls, and let its last call write the report.
 
@@ -197,6 +215,13 @@ class StepLimit(AgentMiddleware):
     of being cut off mid-search. LangChain's ``ModelCallLimitMiddleware`` stays
     underneath as the hard stop. ``reached`` says whether the limit was hit.
     Make a new one for every agent run.
+
+    It also keeps the run going over a read tool that fails on a file
+    (``RECOVERABLE``): the agent is told the call failed, the error is logged
+    with its traceback, and ``failed_tools`` names each such call, for the
+    report. A real run lost a scout's twelve calls to one search that raised
+    (2026-12-20). Tools that change files are not covered: a write that failed
+    partway stops the run, as every other error does.
     """
 
     def __init__(self, max_calls: int) -> None:
@@ -206,6 +231,7 @@ class StepLimit(AgentMiddleware):
         self.max_calls = max_calls
         self.calls = 0
         self.reached = False
+        self.failed_tools: list[str] = []
 
     def wrap_model_call(self, request: ModelRequest, handler: Callable):
         self.calls += 1
@@ -218,9 +244,20 @@ class StepLimit(AgentMiddleware):
             )
         return handler(request)
 
+    def tool_failed(self, exc: Exception, request: ToolCallRequest) -> str | None:
+        """``ToolErrorMiddleware``'s handler: what the agent is told, or None to
+        let the error stop the run."""
+        if not isinstance(exc, RECOVERABLE):
+            return None
+        tool, kind = request.tool_call["name"], type(exc).__name__
+        self.failed_tools.append(f"{tool} ({kind})")
+        log.warning("%s failed (%s); the agent was told and goes on", tool, kind, exc_info=exc)
+        return TOOL_FAILED.format(tool=tool, kind=kind)
+
     def middleware(self) -> list[AgentMiddleware[Any, Any, Any]]:
         hard_stop = ModelCallLimitMiddleware(run_limit=self.max_calls, exit_behavior="end")
-        return [hard_stop, self]
+        read_errors = ToolErrorMiddleware(self.tool_failed, tools=list(READ_TOOLS))
+        return [hard_stop, self, read_errors]
 
 
 def existing_dir(path: str) -> str:
@@ -445,6 +482,16 @@ def _run(agent, message: str, limit: StepLimit) -> tuple[str, list[str], Any, fl
         notes.append(
             f"(Stopped at the step limit of {limit.max_calls} model calls; "
             "this report may be incomplete.)"
+        )
+    if limit.failed_tools:
+        calls = (
+            "1 tool call"
+            if len(limit.failed_tools) == 1
+            else f"{len(limit.failed_tools)} tool calls"
+        )
+        notes.append(
+            f"({calls} failed inside the tool and returned nothing: "
+            f"{', '.join(limit.failed_tools)}. The agent was told. The run's log has the error.)"
         )
     if declined:
         category = (metadata.get("stop_details") or {}).get("category")

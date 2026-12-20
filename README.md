@@ -90,7 +90,8 @@ request -> orchestrator -+- scout ---------------------------------------------+
   **Without the pause.** A project's file may say `changes = "auto"` (see
   "Project commands"). A batch is then written at once, with no pause, when
   all of this holds:
-  - its review found no problems, on the first pass or after the fix round;
+  - its review found no problems, on the first pass or after the fix round,
+    and none of the review's searches or reads failed;
   - it deletes no file;
   - the project is a git repository, and none of the batch's files had
     uncommitted changes when the run started (changed, staged, deleted, renamed
@@ -202,6 +203,11 @@ request -> orchestrator -+- scout ---------------------------------------------+
     must write its report, which then says it was cut short. A report also
     says so when the model's last reply was cut off at its output limit, was
     declined by a safety classifier, or was empty.
+- A search, read or listing that fails on a file (text that can't be decoded, a
+  locked file) does not stop the run: the specialist is told that the call
+  failed and goes on another way, its report names each such call, and the
+  error is in the run's log. Any other error in a tool, and any error in a
+  tool that changes files, still stops the run at that step.
 
   When rounds or budget run out, the only choice offered is "finish". Each
   follow-up is a new request with its own rounds and budget; the printed cost

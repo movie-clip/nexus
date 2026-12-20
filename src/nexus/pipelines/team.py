@@ -1105,6 +1105,7 @@ def build(
         fixed = bool(state.get("review", {}).get("fixed"))  # the batch has had its fix round
         limits = Limits.of(state)
         verdict, cost = "", 0.0
+        failed_tools: list[str] = []
         if limits.money_left <= 0:
             findings = "the request's budget is spent."
         else:
@@ -1131,6 +1132,7 @@ def build(
                     result, notes, cost = run_for_verdict(
                         agent, review_message(state, batch), limit
                     )
+                    failed_tools = limit.failed_tools
                     if isinstance(result, Review):
                         verdict = result.verdict
                         findings = "\n\n".join(filter(None, [result.findings.strip(), notes]))
@@ -1142,6 +1144,9 @@ def build(
         project_config = commands.find_config(state["project"], projects_dir)
         allowed = project_config is not None and project_config.changes == "auto"
         reasons = why_asked(state, verdict, batch) if allowed and not fix_next else []
+        if allowed and not fix_next and failed_tools:
+            # The review went on without what that call would have shown it.
+            reasons.append(f"a tool call failed during the review: {', '.join(failed_tools)}")
         outcome = {
             "verdict": verdict,
             "findings": findings,

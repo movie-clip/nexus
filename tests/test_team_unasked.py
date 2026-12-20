@@ -25,10 +25,12 @@ from nexus import commands
 from nexus.errors import InputError
 from nexus.pipelines import team
 from nexus.run import open_runs_db, resume_pipeline, run_pipeline
+from nexus.staging import StagedBackend
 from tests.fakes import (
     ScriptedOrchestrator,
     decide,
     final,
+    review_reply,
     reviewing,
     scripted,
     tool_call,
@@ -218,6 +220,73 @@ def test_a_batch_that_was_not_reviewed_is_shown_to_the_user(project, tmp_path):
     configure(tmp_path, project)
     _, _, result = run(project, tmp_path, reviews=[scripted(final("It looks fine to me."))])
     assert asked(result) == "the batch was not reviewed"
+
+
+def searching_review(verdict: str = "ok", findings: str = "Nothing wrong with the change."):
+    """A reviewer's model that searches once before its verdict."""
+    return scripted(tool_call("grep", pattern="Speed"), review_reply(verdict, findings))
+
+
+def break_the_reviews_search(monkeypatch) -> None:
+    def fail(self, *args, **kwargs):
+        raise OSError("locked")
+
+    monkeypatch.setattr(StagedBackend, "grep", fail)
+
+
+def test_a_batch_whose_review_had_a_tool_call_fail_is_shown_to_the_user(
+    project, tmp_path, monkeypatch
+):
+    """The review is what lets a batch be written unseen. One whose search
+    failed on a file went on another way, but may have missed what it looked for."""
+    configure(tmp_path, project)
+    break_the_reviews_search(monkeypatch)
+    _, _, result = run(project, tmp_path, reviews=[searching_review()])
+
+    assert asked(result) == "a tool call failed during the review: grep (OSError)"
+    assert (project / "Jump.cs").read_bytes() == ORIGINAL
+    assert result.state["review"]["verdict"] == "ok"
+    assert report_of(result, "review")["report"].endswith(
+        "(1 tool call failed inside the tool and returned nothing: grep (OSError). The "
+        "agent was told. The run's log has the error.)"
+    )
+
+
+def test_a_review_whose_search_worked_lets_the_batch_through(project, tmp_path):
+    configure(tmp_path, project)
+    _, _, result = run(project, tmp_path, reviews=[searching_review()])
+    assert result.status == "completed"
+    assert (project / "Jump.cs").read_bytes() == CHANGED
+
+
+def test_a_failed_tool_call_in_the_first_review_does_not_count_against_the_second(
+    project, tmp_path, monkeypatch
+):
+    """The fix round's batch is reviewed again; that review decides."""
+    configure(tmp_path, project)
+    calls = []
+
+    def fail_once(self, *args, **kwargs):
+        calls.append(1)
+        if len(calls) == 1:
+            raise OSError("locked")
+        return original(self, *args, **kwargs)
+
+    original = StagedBackend.grep
+    monkeypatch.setattr(StagedBackend, "grep", fail_once)
+    reviews = [searching_review("fix", "Speed must be 14f."), searching_review()]
+    engineers = [edit_jump(), edit_jump("12f", "14f", "Raised it to 14.")]
+    _, _, result = run(project, tmp_path, engineers=engineers, reviews=reviews)
+    assert result.status == "completed"
+    assert b"14f" in (project / "Jump.cs").read_bytes()
+
+
+def test_a_project_that_asks_anyway_gives_no_reason(project, tmp_path, monkeypatch):
+    configure(tmp_path, project, changes="ask")
+    break_the_reviews_search(monkeypatch)
+    _, _, result = run(project, tmp_path, reviews=[searching_review()])
+    assert result.status == "waiting"
+    assert result.state["review"]["why_asked"] == ""
 
 
 def test_a_batch_that_deletes_a_file_is_shown_to_the_user(project, tmp_path):

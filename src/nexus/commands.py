@@ -42,7 +42,8 @@ batch is written (``nexus.pipelines.team``):
     changes = "auto"     # "ask" (the default): every batch waits for the user's OK
 
 With "auto", a batch whose review found no problems is written at once, unless
-it deletes a file, the project is not a git repository, or it changes a file
+a tool call failed during that review, the batch deletes a file, the project
+is not a git repository, or it changes a file
 where git could not show the change by itself (the file had uncommitted
 changes when the run started, git ignores it, or it is in a repository inside
 the project); then the user is asked, and told why.
