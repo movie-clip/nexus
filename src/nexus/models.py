@@ -25,6 +25,12 @@ log = logging.getLogger("nexus.models")
 # wait for evals: each role names its model in pipelines/team.py.
 DEFAULT_MODEL = "claude-opus-5-5"
 
+# The most one reply may hold, thinking included (the user's choice, 2026-12-21).
+# At 16,000 a real run lost two engineer rounds to replies that were thinking
+# and nothing else (2026-12-20). That run wrote 110 to 155 output tokens a
+# second, so a reply that fills this limit takes 7 to 10 minutes.
+MAX_REPLY_TOKENS = 64_000
+
 
 @dataclass(frozen=True)
 class Price:
@@ -91,10 +97,18 @@ def make_model(model: str = DEFAULT_MODEL, effort: str = "medium", **client: Any
     * Server-side refusal fallbacks are on: if a safety classifier declines a
       request, the API re-runs it on a fallback model instead of stopping.
     * The SDK already retries 429, 5xx and connection errors per API call.
+    * Replies are not streamed, though Anthropic advises it for a limit as
+      high as ``MAX_REPLY_TOKENS`` (a network may drop a connection that is
+      idle for minutes). ``langchain-anthropic`` 1.9 reads a streamed reply's
+      usage from the stream's last event, which does not say how long cache
+      writes are kept, so the orchestrator's one-hour writes would be priced
+      as five-minute ones; it also drops the ``fallback`` block of a refusal
+      fallback. The SDK refuses a request this large that isn't streamed only
+      under its default timeout, and this client has no timeout.
     """
     return ChatAnthropic(
         model=model,
-        max_tokens=16000,
+        max_tokens=MAX_REPLY_TOKENS,
         effort=effort,
         betas=["server-side-fallback-2026-07-01"],
         model_kwargs={"fallbacks": "default"},

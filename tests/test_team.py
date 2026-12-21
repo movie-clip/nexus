@@ -309,26 +309,26 @@ def test_a_reply_cut_off_at_the_output_limit_is_logged(project, caplog):
     """The log is the only place such a cut shows when the agent goes on after
     it: a real run lost two engineer rounds to cuts its log never named
     (2026-12-20)."""
-    cut = priced_search(16_000)
+    cut = priced_search(64_000)
     cut.response_metadata["stop_reason"] = "max_tokens"
     orch = ScriptedOrchestrator(decide("scout", brief="b"), decide("finish", answer="a"))
     scout = scripted(cut, final("r", 0, 20_000, model="claude-sonnet-5-5"))
     with caplog.at_level(logging.INFO, logger="nexus.models"):
         run_team(project, orch, {"scout": [scout]})
     assert model_log(caplog) == [
-        ("INFO", "model call 1 (scout): $0.1600, run so far $0.1600"),
+        ("INFO", "model call 1 (scout): $0.6400, run so far $0.6400"),
         (
             "WARNING",
-            "model call 1 (scout) was cut off at the output limit after 16000 output tokens",
+            "model call 1 (scout) was cut off at the output limit after 64000 output tokens",
         ),
-        ("INFO", "model call 2 (scout): $0.2000, run so far $0.3600"),
+        ("INFO", "model call 2 (scout): $0.2000, run so far $0.8400"),
     ]
 
 
 def test_the_cut_is_read_from_what_the_api_answers(project, caplog):
     """Through nexus's real Claude client: the libraries name the reason, and a
     reply that ended by itself is not called cut off."""
-    usage = {"input_tokens": 0, "output_tokens": 16_000}
+    usage = {"input_tokens": 0, "output_tokens": 64_000}
     replies = [
         api_reply([{"type": "text", "text": "half a rep"}], "max_tokens", usage=usage),
         api_reply([{"type": "text", "text": "a whole report"}], "end_turn", usage=usage),
@@ -340,12 +340,12 @@ def test_the_cut_is_read_from_what_the_api_answers(project, caplog):
     with caplog.at_level(logging.INFO, logger="nexus.models"):
         run_team(project, orch, {"scout": scouts})
     assert model_log(caplog) == [
-        ("INFO", "model call 1 (scout): $0.1600, run so far $0.1600"),
+        ("INFO", "model call 1 (scout): $0.6400, run so far $0.6400"),
         (
             "WARNING",
-            "model call 1 (scout) was cut off at the output limit after 16000 output tokens",
+            "model call 1 (scout) was cut off at the output limit after 64000 output tokens",
         ),
-        ("INFO", "model call 2 (scout): $0.1600, run so far $0.3200"),
+        ("INFO", "model call 2 (scout): $0.6400, run so far $1.2800"),
     ]
 
 
@@ -356,3 +356,16 @@ def test_a_failed_step_still_counts_what_it_spent(project):
     assert (result.status, result.failed_node) == ("failed", "scout")
     assert result.spent_usd == pytest.approx(0.10)
     assert result.state["cost_usd"] == pytest.approx(0.10)  # see test_failed_cost.py
+
+
+def test_a_reply_may_hold_64000_tokens_and_arrives_whole():
+    """Thinking counts toward the limit: at 16,000 a real run lost two engineer
+    rounds to replies that were thinking and nothing else (2026-12-20). The
+    request is not streamed, so cost and cache counts are read as before. The
+    SDK sends a request this large only because nexus's client has no timeout:
+    under its own default timeout it refuses one that isn't streamed."""
+    sent: list[dict] = []
+    model = claude_replying(api_reply([{"type": "text", "text": "ok"}]), sent=sent)
+    assert model.invoke("hi").text == "ok"
+    assert sent[0]["max_tokens"] == 64_000
+    assert not sent[0].get("stream")

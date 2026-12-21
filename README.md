@@ -206,7 +206,9 @@ request -> orchestrator -+- scout ---------------------------------------------+
     one it can't use tools and
     must write its report, which then says it was cut short. A report also
     says so when the model's last reply was cut off at its output limit, was
-    declined by a safety classifier, or was empty.
+    declined by a safety classifier, or was empty;
+  - one reply holds at most 64,000 tokens, the model's thinking included, so
+    one model call costs at most $1.28 in output on Opus 5.5.
 - A search, read or listing that fails on a file (text that can't be decoded, a
   locked file) does not stop the run: the specialist is told that the call
   failed and goes on another way, its report names each such call, and the
@@ -219,7 +221,7 @@ request -> orchestrator -+- scout ---------------------------------------------+
 - Every model call is logged with its cost as it ends, e.g.
   `model call 7 (scout): $0.0312, run so far $0.4123`. A reply that stopped
   at the model's output limit gets a warning line as well, e.g.
-  `model call 40 (engineer) was cut off at the output limit after 16000 output tokens`:
+  `model call 40 (engineer) was cut off at the output limit after 64000 output tokens`:
   a tool call it was writing is lost. What a failed step
   spent is added to the run's cost, so the request's budget counts it and a
   step that keeps failing runs out of budget instead of retrying for free. The
