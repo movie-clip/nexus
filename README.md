@@ -137,7 +137,8 @@ request -> orchestrator -+- scout ---------------------------------------------+
   still open in the answer, and a request for a plan still ends with the
   plan: you reply to those with a follow-up.
 - **Verify**: after a batch is written, the project's `verify` commands (for
-  impact: `compile`) run at once, without asking, in order, stopping at the
+  impact: `core-tests`, which compiles the project in Unity and runs its
+  EditMode Core tests) run at once, without asking, in order, stopping at the
   first failure. The orchestrator reads their reports and can send the
   engineer to fix a failure. They don't use up rounds.
 
@@ -145,7 +146,10 @@ request -> orchestrator -+- scout ---------------------------------------------+
   change that fails its own check. nexus **undoes the batch**: every file goes
   back to what it held before, a file the batch created is removed (with the
   folders the batch made for it, if they are empty), a deleted file is
-  restored. Then the failed command runs **once more, without the batch**:
+  restored. A file the command itself wrote is not the batch's and stays:
+  Unity writes a `.meta` file beside each new file and folder, so on impact
+  such a folder stays, with its `.meta`. Then the failed command runs
+  **once more, without the batch**:
   - it passes: the batch broke it. The batch stays undone and is kept; the
     orchestrator can send the engineer, which starts from it with the errors,
     and that new batch is reviewed like any other.
@@ -332,8 +336,17 @@ The commands:
 
 The tester can only run commands you list for a project, in nexus (not in the
 project): `projects/<name>.toml`, matched by its `path`. `projects/impact.toml`
-is the example: `compile` (`dotnet build`) and `unity-tests` (Unity in
-batchmode, only when a request asks for tests), both run without asking.
+is the example: `core-tests` (Unity in batchmode compiles the project and runs
+its EditMode Core tests; the check after every batch), `compile`
+(`dotnet build`) and `unity-tests` (Unity in batchmode, only when a request
+asks for tests), all run without asking.
+
+**Close the Unity Editor before a run that changes impact's files.** Unity in
+batchmode can't open a project the Editor has open, so `core-tests` fails at
+once, with the batch and without it; the batch is then written and stays
+unchecked. `dotnet build` is no longer the check: it reads `.csproj` files that
+only the Editor regenerates, and passed without compiling the 55 files a batch
+had added (`impact-definitions`, 2026-12-20).
 
 A mistake in one project's file stops only that project's runs; a run on
 another project logs it once and goes on. A file that can't say whose it is

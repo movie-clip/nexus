@@ -150,8 +150,23 @@ def test_the_impact_config_is_valid():
     from nexus.run import NEXUS_ROOT
 
     config = commands.load_config(NEXUS_ROOT / "projects" / "impact.toml")
-    assert set(config.commands) == {"compile", "unity-tests"}
-    assert config.verify == ["compile"]
+    assert set(config.commands) == {"compile", "core-tests", "unity-tests"}
+    # The check after every batch is Unity itself. `dotnet build` reads project
+    # files that only Unity regenerates: it passed without compiling the 55
+    # files a batch had added (2026-12-20).
+    assert config.verify == ["core-tests"]
+    gate = config.commands["core-tests"]
+    assert gate.params == {}  # a fixed command: nothing for a model to choose
+    assert gate.approval == "auto"
+    assert gate.cwd == "Impact"
+    [step] = gate.all_steps
+    assert step[step.index("-File") + 1] == "Tools/Run-UnityTests.ps1"
+    assert step[step.index("-Platform") + 1] == "EditMode"
+    # With the results file, a run that wrote no results counts as failed.
+    assert step[step.index("-ResultsFile") + 1] == "{results_file}"
+    assert step[-1] == "-CoreOnly"
+    assert "-Filter" not in step
+    assert "by itself after every" in " ".join(gate.description.split())
     # The user's choice (2026-12-19): a reviewed batch is written without asking.
     assert config.changes == "auto"
     tests = config.commands["unity-tests"]

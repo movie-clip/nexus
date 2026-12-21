@@ -4,7 +4,10 @@
 path = "C:/projects/impact"
 
 # Run in order, without asking, after every engineer batch written to the project.
-verify = ["compile"]
+# Unity itself is the check (2026-12-21): `compile` reads .csproj files that only
+# Unity regenerates, and passed without compiling the 55 files a batch had added
+# (2026-12-20). The Unity Editor must be closed while a run changes files.
+verify = ["core-tests"]
 
 # The user's choice (2026-12-19): a batch whose review found no problems is
 # written without asking. Still asked: a batch that deletes a file, one that was
@@ -13,11 +16,34 @@ verify = ["compile"]
 # when the run started, git ignores it, or it is in a repository of its own).
 changes = "auto"
 
+[commands.core-tests]
+description = """Compile every script in Unity and run the EditMode tests in the Core \
+category, the project's own test gate, in batchmode (no window) through \
+Tools/Run-UnityTests.ps1. It runs by itself after every batch written to the project, so \
+it needs no tester round. Unity compiles the project itself, so .cs files a batch added \
+are compiled too. About a minute; several minutes after large script changes. Fails at \
+once if the project is open in the Unity Editor. Unity writes a .meta file beside each \
+new file and folder under Assets/ and Packages/, and deletes the .meta of one that is \
+gone."""
+run = [
+  "powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+  "-File", "Tools/Run-UnityTests.ps1",
+  "-Platform", "EditMode",
+  "-ResultsFile", "{results_file}",
+  "-CoreOnly",
+]
+cwd = "Impact"
+timeout = 1800
+# Listed in verify, so it never asks. Beside Unity's Library/ and Logs/, which
+# git ignores, it writes and deletes .meta files, which git shows.
+approval = "auto"
+
 [commands.compile]
-description = """Compile all C# assemblies with `dotnet build Impact.sln`. The fast check \
-(about a minute); works whether or not the Unity Editor is open. Catches compiler errors \
-only: no Unity codegen, baking or tests. A newly added .cs file is only compiled after \
-Unity has regenerated the .csproj files."""
+description = """Compile all C# assemblies with `dotnet build Impact.sln`. About a minute; \
+works whether or not the Unity Editor is open. Catches compiler errors only: no Unity \
+codegen, baking or tests. It reads .csproj files that only the Unity Editor regenerates: \
+a .cs file added since then is not compiled, and one removed since then is reported \
+missing. core-tests has no such gap."""
 run = ["dotnet", "build", "Impact.sln", "-nologo", "-v:q"]
 cwd = "Impact"
 timeout = 900

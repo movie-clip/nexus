@@ -60,6 +60,23 @@ CHECK = textwrap.dedent(
         if changed:
             print("Jump.cs(2,19): error CS0029: 12f is too high")
         sys.exit(1)
+    elif mode == "as_unity":
+        # As Unity does: a .meta beside each file and folder that has none, and
+        # no .meta whose file or folder is gone.
+        for folder, _, files in os.walk("New"):
+            for name in files:
+                if name.endswith(".meta") and not os.path.exists(os.path.join(folder, name[:-5])):
+                    os.remove(os.path.join(folder, name))
+                elif not name.endswith(".meta"):
+                    open(os.path.join(folder, name + ".meta"), "w").write("guid")
+        if os.path.isdir("New"):
+            open("New.meta", "w").write("guid")
+        elif os.path.exists("New.meta"):
+            os.remove("New.meta")
+        if changed:
+            print("Jump.cs(2,19): error CS0029: 12f is too high")
+            sys.exit(1)
+        print("build ok")
     elif mode == "reformats":
         open("Jump.cs", "w").write("reformatted by the check\\n")
         sys.exit(1)
@@ -288,6 +305,50 @@ def test_an_undo_removes_new_files_and_folders_and_restores_deleted_files(projec
     assert sorted(p.name for p in (project / "Kept").iterdir()) == ["Here.cs"]
     undone = verify_reports(result)[1]["report"]
     assert "/Jump.cs, /Kept/Also.cs, /New/Deep/Added.cs, /Old.cs are as they were" in undone
+
+
+def test_an_undo_leaves_what_the_check_wrote_beside_the_new_files(project, tmp_path):
+    """Unity, impact's check, writes a .meta file beside each new file and
+    folder. Those are not the batch's files, so an undo leaves them, and the
+    folder that holds them; the engineer's next batch is written there."""
+    with_check(tmp_path, project, "as_unity")
+    from langchain_core.messages import AIMessage
+
+    edit = {"file_path": "/Jump.cs", "old_string": "10f", "new_string": "12f"}
+    added = {"file_path": "/New/Added.cs", "content": "class Added {}\n"}
+    first = scripted(
+        AIMessage(
+            content="",
+            tool_calls=[
+                {"name": "edit_file", "args": edit, "id": "0"},
+                {"name": "write_file", "args": added, "id": "1"},
+            ],
+        ),
+        final("Done."),
+    )
+    _, graph, result = change_and_approve(
+        project,
+        tmp_path,
+        decide("engineer", brief="check failed: 12f is too high. Use 11f."),
+        decide("finish", answer="Speed is 11."),
+        engineers=[first, edit_jump("12f", "11f", "Speed is now 11.")],
+    )
+
+    assert result.status == "waiting"  # the fixed batch needs its own approval
+    _, undone, again = verify_reports(result)
+    assert "/Jump.cs, /New/Added.cs are as they were before the batch" in undone["report"]
+    assert "so the batch is what broke it" in again["report"]
+    assert (project / "Jump.cs").read_bytes() == ORIGINAL
+    # The folder was not empty when the batch was undone: it held Added.cs.meta,
+    # which the check itself removed when it ran again.
+    assert list((project / "New").iterdir()) == []
+    assert (project / "New.meta").exists()
+
+    result = approve(graph)
+    assert result.status == "completed"
+    assert (project / "Jump.cs").read_bytes() == ORIGINAL.replace(b"10f", b"11f")
+    assert sorted(p.name for p in (project / "New").iterdir()) == ["Added.cs", "Added.cs.meta"]
+    assert "Result: succeeded" in verify_reports(result)[-1]["report"]
 
 
 # --- the check fails without the batch too ------------------------------------------
