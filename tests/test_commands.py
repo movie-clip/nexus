@@ -879,3 +879,130 @@ def test_a_missing_working_folder_is_refused(tmp_path, project):
     config = commands.find_config(project, tmp_path / "projects")
     with pytest.raises(CommandError, match="working folder .* doesn't exist"):
         commands.prepare(config, project, "x", {}, tmp_path / "1-x")
+
+
+# --- shorter reports ------------------------------------------------------------------
+#
+# The orchestrator reads every report again on each later round. A real run
+# carried eight failed compile reports of about 14,000 characters each, two
+# thirds of it a tail that repeated the errors listed above it (2026-12-20).
+
+
+def logged(tmp_path, name: str, text: str) -> Prepared:
+    """A command whose run left ``text`` in its log."""
+    log = tmp_path / f"{name}.log"
+    log.write_text(text)
+    return Prepared("x", [["x"]], str(tmp_path), 5, "ask", str(tmp_path / "r.xml"), str(log))
+
+
+def error_log(*numbers: int) -> str:
+    """Compiler errors, then enough other lines that the tail shows none of them."""
+    errors = [f"A.cs({n},1): error CS{1000 + n}: e{n}" for n in numbers]
+    return "\n".join([*errors, *(f"line {i}" for i in range(12))])
+
+
+def without_the_batch(tmp_path, mine: str, theirs: str) -> str:
+    """The report of a failed run, set against another run of the command."""
+    other = logged(tmp_path, "with", theirs)
+    against = commands.OtherRun(other.log_file, "without the batch", "with the batch")
+    return commands.summarize(logged(tmp_path, "without", mine), Outcome(1, 1, 1), [], against)
+
+
+def test_the_tail_is_short_when_the_errors_were_found(tmp_path):
+    report = commands.summarize(logged(tmp_path, "x", error_log(1, 2)), Outcome(1, 1, 1), [])
+    assert "Errors (2 unique):" in report
+    assert "Last 10 lines of output:" in report and "line 1\n" not in report
+
+
+def test_errors_that_are_the_same_as_in_the_other_run_are_not_listed_again(tmp_path):
+    report = without_the_batch(tmp_path, error_log(1, 2), error_log(2, 1, 2))  # any order
+    assert (
+        "\nErrors (2 unique): the same as with the batch (that run's report lists them).\n"
+        in report
+    )
+    assert "error CS1001" not in report and "Only" not in report
+
+
+def test_errors_that_differ_from_the_other_run_are_named(tmp_path):
+    report = without_the_batch(tmp_path, error_log(1, 2, 3), error_log(2, 3, 4))
+    assert (
+        "\nErrors (3 unique): 2 of them also with the batch.\n"
+        "Only without the batch (1):\n"
+        "  A.cs(1,1): error CS1001: e1\n"
+        "Only with the batch (1):\n"
+        "  A.cs(4,1): error CS1004: e4\n"
+    ) in report
+    assert "error CS1002" not in report  # in both runs: the other report has it
+
+
+def test_only_the_side_that_has_errors_of_its_own_is_listed(tmp_path):
+    more_here = without_the_batch(tmp_path, error_log(1, 2), error_log(2))
+    assert "Errors (2 unique): 1 of them also with the batch.\nOnly without the batch (1):" in (
+        more_here
+    )
+    assert "Only with the batch" not in more_here
+    more_there = without_the_batch(tmp_path, error_log(2), error_log(1, 2))
+    assert "Errors (1 unique): 1 of them also with the batch.\nOnly with the batch (1):" in (
+        more_there
+    )
+    assert "Only without the batch" not in more_there
+
+
+def test_nothing_is_compared_when_one_run_printed_no_errors(tmp_path):
+    listed = without_the_batch(tmp_path, error_log(1, 2), "the build tool is broken\n")
+    assert "Errors (2 unique):\n  A.cs(1,1): error CS1001: e1\n  A.cs(2,1)" in listed
+    assert "batch" not in listed
+    none = without_the_batch(tmp_path, "the build tool is broken\n", error_log(1, 2))
+    assert "Errors" not in none and "batch" not in none
+
+
+def test_long_lists_of_errors_that_differ_are_cut(tmp_path):
+    report = without_the_batch(tmp_path, error_log(*range(25)), error_log(*range(100, 123)))
+    assert "Errors (25 unique): 0 of them also with the batch." in report
+    here, there = report.split("Only with the batch (23):")
+    assert "Only without the batch (25):" in here
+    assert "error CS1019" in here and "error CS1020" not in here and "... and 5 more" in here
+    assert "error CS1119" in there and "error CS1120" not in there
+    assert "... and 3 more" in there
+
+
+def assembly(name: str, total: int, failed: int = 0, cases: str = "") -> str:
+    return (
+        f'<test-suite type="Assembly" name="{name}" total="{total}" passed="{total - failed}" '
+        f'failed="{failed}" skipped="0">{cases}</test-suite>'
+    )
+
+
+def test_each_test_assembly_is_named_with_its_counts(tmp_path):
+    """A real run spent a $0.26 scout round only to confirm which assemblies
+    a test command had run."""
+    failure = (
+        '<test-suite type="TestFixture" name="T" total="2" passed="1" failed="1" skipped="0">'
+        '<test-case fullname="B.T" result="Failed"><failure><message>m</message></failure>'
+        "</test-case></test-suite>"
+    )
+    results = tmp_path / "r.xml"
+    results.write_text(
+        '<test-run total="5" passed="4" failed="1" skipped="0">'
+        '<test-suite type="TestSuite" name="Game" total="5" passed="4" failed="1" skipped="0">'
+        + assembly("Game.EditModeTests.dll", 3)
+        + assembly("Game.Core.Tests.dll", 2, failed=1, cases=failure)
+        + "</test-suite></test-run>"
+    )
+    assert commands.nunit_summary(results) == (
+        f"Tests: 5 run, 4 passed, 1 failed, 0 skipped (results file: {results})\n"
+        "  Game.EditModeTests.dll: 3 run, 3 passed, 0 failed, 0 skipped\n"
+        "  Game.Core.Tests.dll: 2 run, 1 passed, 1 failed, 0 skipped\n"
+        "  FAILED B.T: m"
+    )
+
+
+def test_a_long_list_of_assemblies_is_cut(tmp_path):
+    results = tmp_path / "r.xml"
+    suites = "".join(assembly(f"A{i}.dll", 1) for i in range(23))
+    run = '<test-run total="23" passed="23" failed="0" skipped="0">'
+    results.write_text(f"{run}{suites}</test-run>")
+    summary = commands.nunit_summary(results)
+    assert summary is not None
+    assert "  A19.dll: 1 run" in summary and "A20.dll" not in summary
+    assert summary.endswith("  ... and 3 more assemblies")

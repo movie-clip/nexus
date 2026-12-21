@@ -252,7 +252,8 @@ none of the change: send the engineer a brief with the exact errors (it starts \
 from that batch, staged again, and its new batch is reviewed like any other), \
 or finish and say the change was not made and why. If it did not pass without \
 the batch either, the command was failing before the change, and the batch \
-was written again. Compare its two reports: if the change added errors of its \
+was written again. Compare its two reports (the second sets their error lines \
+against each other): if the change added errors of its \
 own, send the engineer a brief with those; otherwise don't loop, and report \
 the failing command in the answer. This holds within one request.
 - If the last "review" report still found problems \
@@ -572,8 +573,9 @@ class TeamState(BaseState, total=False):
     # run's own uncommitted change from somebody else's.
     wrote: dict[str, list[str]]
     # A verify command that ran and failed with the batch in the project:
-    # {"check": its name}, and once it ran again without the batch and did not
-    # pass, "again": FAILED or NO_RESULT.
+    # {"check": its name, "log": that run's log file}, and once it ran again
+    # without the batch and did not pass, {"check": its name, "again": FAILED
+    # or NO_RESULT}.
     undo: dict
     approval: dict  # {"decision": "approve" | "reject", "note": str}
     command: dict  # the orchestrator's pick for the tester: {"name": str, "args": {...}}
@@ -1364,27 +1366,34 @@ def build(
         reports: list[Report] = []
         for name in project_config.verify if project_config else []:
             n = len(state.get("reports", [])) + len(reports) + 1
-            text, result = run_check(state, config, name, n)
+            text, result, log_file = run_check(state, config, name, n)
             brief = f"Run automatically after the change was applied: {name}"
             reports.append({"role": "verify", "brief": brief, "report": text})
             if result != PASSED:
                 failed = name if result == FAILED else ""
                 break
         if failed:
-            return {"reports": reports, "undo": {"check": failed}}
+            return {"reports": reports, "undo": {"check": failed, "log": log_file}}
         return {"reports": reports, "undo": {}, "applied": {}}
 
-    def run_check(state: TeamState, config: RunnableConfig, name: str, n: int) -> tuple[str, str]:
+    def run_check(
+        state: TeamState,
+        config: RunnableConfig,
+        name: str,
+        n: int,
+        against: commands.OtherRun | None = None,
+    ) -> tuple[str, str, str]:
         """Run one verify command, as report number ``n`` of the run; return
-        its report and how it ended (PASSED, FAILED or NO_RESULT)."""
+        its report, how it ended (PASSED, FAILED or NO_RESULT) and its log
+        file ("" when it never ran). ``against``: see ``commands.summarize``."""
         project_config = commands.find_config(state["project"], projects_dir)
         thread_id = config.get("configurable", {}).get("thread_id", "no-thread")
         try:
             stem = commands.log_stem(thread_id, n, name)
             prepared = commands.prepare(project_config, state["project"], name, {}, stem)
         except commands.CommandError as exc:
-            return f"Not run: {exc}.", NO_RESULT
-        return run_and_summarize(prepared, state["project"])
+            return f"Not run: {exc}.", NO_RESULT, ""
+        return (*run_and_summarize(prepared, state["project"], against), prepared.log_file)
 
     def no_longer_held(state: TeamState) -> dict:
         """The update that takes the batch in ``applied`` off the list of what
@@ -1438,7 +1447,11 @@ def build(
     def recheck(state: TeamState, config: RunnableConfig) -> dict:
         """Run the failed verify command once more, on the project without the batch."""
         check = state["undo"]["check"]
-        text, result = run_check(state, config, check, len(state.get("reports", [])) + 1)
+        # The report says what differs from the run that failed with the batch,
+        # in place of the same errors a second time.
+        with_batch = commands.OtherRun(state["undo"]["log"], "without the batch", "with the batch")
+        n = len(state.get("reports", [])) + 1
+        text, result, _ = run_check(state, config, check, n, with_batch)
         brief = f"Run again without the change: {check}"
         if result != PASSED:
             # Only a pass without the batch shows that the batch broke it.
@@ -1479,7 +1492,8 @@ def build(
             start = (
                 f"`{check}` fails without the batch too, so it was failing before this "
                 "change; whether the batch adds errors of its own shows in the two reports "
-                "above."
+                "above (the second sets their error lines against each other, where both "
+                "runs printed some)."
             )
         else:
             start = (
@@ -1651,10 +1665,12 @@ def ask_answer(question: dict) -> str:
         }
 
 
-def run_and_summarize(prepared: commands.Prepared, project: str) -> tuple[str, str]:
+def run_and_summarize(
+    prepared: commands.Prepared, project: str, against: commands.OtherRun | None = None
+) -> tuple[str, str]:
     """Run a checked command; return its report and how it ended: PASSED,
     FAILED (it ran to an end and did not pass), or NO_RESULT (it could not
-    start, or ran out of time)."""
+    start, or ran out of time). ``against``: see ``commands.summarize``."""
     log.info("running %s (time limit %d s)", prepared.name, prepared.timeout)
     before = commands.git_snapshot(project)
     try:
@@ -1667,7 +1683,7 @@ def run_and_summarize(prepared: commands.Prepared, project: str) -> tuple[str, s
         result = PASSED
     else:
         result = NO_RESULT if outcome.exit_code is None else FAILED
-    return commands.summarize(prepared, outcome, changed), result
+    return commands.summarize(prepared, outcome, changed, against), result
 
 
 def after_review(state: TeamState) -> str:

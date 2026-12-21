@@ -51,6 +51,15 @@ CHECK = textwrap.dedent(
     elif mode == "broken":
         print("error: the build tool is broken")
         sys.exit(1)
+    elif mode == "was_failing":
+        print("Old.cs(1,1): error CS0246: no type Old")
+        print("Old.cs(9,1): error CS0103: no name old")
+        sys.exit(1)
+    elif mode == "was_failing_and_the_batch_adds_one":
+        print("Old.cs(1,1): error CS0246: no type Old")
+        if changed:
+            print("Jump.cs(2,19): error CS0029: 12f is too high")
+        sys.exit(1)
     elif mode == "reformats":
         open("Jump.cs", "w").write("reformatted by the check\\n")
         sys.exit(1)
@@ -298,8 +307,9 @@ def test_a_check_that_fails_without_the_batch_too_gets_the_batch_written_again(p
         "brief": "Write the change again",
         "report": (
             "`check` fails without the batch too, so it was failing before this change; "
-            "whether the batch adds errors of its own shows in the two reports above. "
-            "The batch is written again, as the user approved it: /Jump.cs."
+            "whether the batch adds errors of its own shows in the two reports above (the "
+            "second sets their error lines against each other, where both runs printed "
+            "some). The batch is written again, as the user approved it: /Jump.cs."
         ),
     }
     assert runs_of_the_check(project) == 2
@@ -307,6 +317,44 @@ def test_a_check_that_fails_without_the_batch_too_gets_the_batch_written_again(p
     assert result.state["applied"] == {}
     assert result.state["undo"] == {}
     assert "it was failing before this change" in user_text(orch.calls[-1][1])
+
+
+def test_the_second_report_says_so_when_the_errors_are_the_same(project, tmp_path):
+    """The run of 2026-12-20 printed the same 16 errors twice for each of four
+    batches, and the orchestrator had to compare them by eye."""
+    with_check(tmp_path, project, "was_failing")
+    orch, _, result = change_and_approve(project, tmp_path, FINISH)
+
+    failed, _, again, _ = verify_reports(result)
+    assert "Errors (2 unique):\n  Old.cs(1,1): error CS0246: no type Old\n" in failed["report"]
+    same = "Errors (2 unique): the same as with the batch (that run's report lists them)."
+    assert same in again["report"]
+    assert "Errors (2 unique):\n" not in again["report"]
+    assert same in user_text(orch.calls[-1][1])
+
+
+def test_the_second_report_names_the_errors_only_the_batch_has(project, tmp_path):
+    with_check(tmp_path, project, "was_failing_and_the_batch_adds_one")
+    _, _, result = change_and_approve(project, tmp_path, FINISH)
+
+    failed, _, again, _ = verify_reports(result)
+    assert "Errors (2 unique):" in failed["report"]
+    assert (
+        "Errors (1 unique): 1 of them also with the batch.\n"
+        "Only with the batch (1):\n"
+        "  Jump.cs(2,19): error CS0029: 12f is too high\n"
+    ) in again["report"]
+    assert (project / "Jump.cs").read_bytes() == CHANGED  # written again all the same
+
+
+def test_the_first_report_of_a_check_is_never_a_comparison(project, tmp_path):
+    """Also for a second batch in the same run: each batch's check is compared
+    with its own run without the batch, and with nothing else."""
+    with_check(tmp_path, project, "was_failing")
+    _, _, result = change_and_approve(project, tmp_path, FINISH)
+    failed, _, again, _ = verify_reports(result)
+    assert "batch" not in failed["report"]
+    assert result.state["undo"] == {}
 
 
 def test_a_check_that_gives_no_result_the_second_time_gets_the_batch_written_again(
@@ -335,7 +383,9 @@ def test_a_batch_that_cannot_be_written_again_is_kept(project, tmp_path):
     rewritten = verify_reports(result)[-1]
     assert rewritten["report"] == (
         "`check` fails without the batch too, so it was failing before this change; "
-        "whether the batch adds errors of its own shows in the two reports above. But the "
+        "whether the batch adds errors of its own shows in the two reports above (the "
+        "second sets their error lines against each other, where both runs printed "
+        "some). But the "
         "batch could not be written again, because these files changed in the meantime: "
         "/Jump.cs. Nothing was written. The batch is kept: an engineer sent now starts "
         "from it, staged again except for those files."

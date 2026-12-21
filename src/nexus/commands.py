@@ -697,13 +697,36 @@ def unseen_by_git(folder: str | Path, paths: list[str]) -> dict[str, str] | None
 
 # MSBuild/C# style, as dotnet and Unity print it: "file(1,2): error CS0103: ..."
 ERROR_LINE = re.compile(r"\berror [A-Z]+\d+\s*:")
-# The output tail: enough to diagnose a failure; on success only the closing lines.
-MAX_ERRORS, MAX_FAILURES, TAIL_LINES, TAIL_LINES_OK, MAX_LINE = 20, 20, 40, 10, 400
+# The output tail: enough to diagnose a failure that named no error; only the
+# closing lines on success, and when the errors are listed above it: there the
+# long tail repeated them (two thirds of a real report, 2026-12-20).
+MAX_ERRORS, MAX_FAILURES, MAX_ASSEMBLIES, TAIL_LINES, TAIL_LINES_SHORT, MAX_LINE = (
+    20,
+    20,
+    20,
+    40,
+    10,
+    400,
+)
 
 
-def summarize(cmd: Prepared, outcome: Outcome, changed: list[str]) -> str:
-    log_text = Path(cmd.log_file).read_bytes().decode("utf-8", "replace")
-    lines = log_text.splitlines()
+@dataclass(frozen=True)
+class OtherRun:
+    """Another run of the same command, to set a run's error lines against:
+    its log, and what tells the two runs apart (``this`` run is "without the
+    batch", the ``other`` one "with the batch")."""
+
+    log_file: str
+    this: str
+    other: str
+
+
+def summarize(
+    cmd: Prepared, outcome: Outcome, changed: list[str], against: OtherRun | None = None
+) -> str:
+    """The report of a command that ran. With ``against``, errors that both
+    runs printed are counted, not listed again: only those that differ are."""
+    lines = _log_lines(cmd.log_file)
     out = [f"Command: {cmd.name}", f"Ran in: {cmd.cwd}", cmd.display()]
     problem = results_problem(cmd) if outcome.exit_code == 0 else None
     ok = passed(cmd, outcome)
@@ -716,12 +739,13 @@ def summarize(cmd: Prepared, outcome: Outcome, changed: list[str]) -> str:
     if len(cmd.steps) > 1:
         out.append(f"Steps run: {outcome.steps_run} of {len(cmd.steps)}")
 
-    errors = list(dict.fromkeys(line.strip() for line in lines if ERROR_LINE.search(line)))
-    if errors:
+    errors = _error_lines(lines)
+    theirs = _error_lines(_log_lines(against.log_file)) if against else []
+    if errors and against and theirs:
+        out.extend(_compared(errors, theirs, against))
+    elif errors:
         out.append(f"\nErrors ({len(errors)} unique):")
-        out.extend(f"  {_cut(e)}" for e in errors[:MAX_ERRORS])
-        if len(errors) > MAX_ERRORS:
-            out.append(f"  ... and {len(errors) - MAX_ERRORS} more")
+        out.extend(_listed(errors))
 
     tests = nunit_summary(Path(cmd.results_file))
     if tests:
@@ -731,11 +755,45 @@ def summarize(cmd: Prepared, outcome: Outcome, changed: list[str]) -> str:
         "\nFiles git reports as changed by this command: "
         + (", ".join(changed) if changed else "none")
     )
-    tail = lines[-(TAIL_LINES_OK if ok else TAIL_LINES) :]
+    tail = lines[-(TAIL_LINES_SHORT if ok or errors else TAIL_LINES) :]
     out.append(f"\nLast {len(tail)} lines of output:")
     out.extend(_cut(line) for line in tail)
     out.append(f"\nFull log: {cmd.log_file}")
     return "\n".join(out)
+
+
+def _log_lines(log_file: str) -> list[str]:
+    return Path(log_file).read_bytes().decode("utf-8", "replace").splitlines()
+
+
+def _error_lines(lines: list[str]) -> list[str]:
+    """The compiler's error lines, each once, in the order printed."""
+    return list(dict.fromkeys(line.strip() for line in lines if ERROR_LINE.search(line)))
+
+
+def _listed(errors: list[str]) -> list[str]:
+    out = [f"  {_cut(e)}" for e in errors[:MAX_ERRORS]]
+    if len(errors) > MAX_ERRORS:
+        out.append(f"  ... and {len(errors) - MAX_ERRORS} more")
+    return out
+
+
+def _compared(errors: list[str], theirs: list[str], against: OtherRun) -> list[str]:
+    """This run's error lines set against another run's. Whole lines are
+    compared: an error whose line number moved shows on both sides."""
+    here = [e for e in errors if e not in theirs]
+    there = [e for e in theirs if e not in errors]
+    head = f"\nErrors ({len(errors)} unique):"
+    if not here and not there:
+        return [f"{head} the same as {against.other} (that run's report lists them)."]
+    out = [f"{head} {len(errors) - len(here)} of them also {against.other}."]
+    if here:
+        out.append(f"Only {against.this} ({len(here)}):")
+        out.extend(_listed(here))
+    if there:
+        out.append(f"Only {against.other} ({len(there)}):")
+        out.extend(_listed(there))
+    return out
 
 
 def passed(cmd: Prepared, outcome: Outcome) -> bool:
@@ -797,6 +855,17 @@ def nunit_summary(file: Path) -> str | None:
     )
     failed = [c for c in root.iter("test-case") if c.get("result") == "Failed"]
     out = [head]
+    # Which assemblies ran is not in the totals, and a test command can run
+    # fewer than it seems to (one filter, one platform).
+    assemblies = [s for s in root.iter("test-suite") if s.get("type") == "Assembly"]
+    for suite in assemblies[:MAX_ASSEMBLIES]:
+        s = suite.attrib
+        out.append(
+            f"  {s.get('name', '?')}: {s.get('total', '?')} run, {s.get('passed', '?')} passed, "
+            f"{s.get('failed', '?')} failed, {s.get('skipped', '?')} skipped"
+        )
+    if len(assemblies) > MAX_ASSEMBLIES:
+        out.append(f"  ... and {len(assemblies) - MAX_ASSEMBLIES} more assemblies")
     for case in failed[:MAX_FAILURES]:
         message = (case.findtext("failure/message") or "").strip().splitlines()
         first = " | ".join(line.strip() for line in message[:5])

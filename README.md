@@ -151,7 +151,9 @@ request -> orchestrator -+- scout ---------------------------------------------+
     and that new batch is reviewed like any other.
   - it does not pass either: nothing shows the batch broke it, so the batch is
     **written again**, and the reports say the command
-    fails with and without it.
+    fails with and without it. The second report does not list the same
+    compiler errors again: it says they are the same, or names the ones only
+    one of the two runs has.
 
   The undo is all or nothing: if any file of the batch no longer holds what
   nexus wrote (the command reformatted it, say), nothing is put back and the
@@ -396,10 +398,12 @@ filter = { pattern = "[A-Za-z_][A-Za-z0-9_.]*", description = "..." }
   If nexus stops or dies while a command runs, `nexus.resume` runs the
   approved command again.
 - The full output goes to `runs/logs/<thread>/<n>-<command>.log`. The report
-  carries the result, unique compiler errors (`error CS0103: ...`), failed
-  tests from an NUnit results file (`{results_file}`, written outside the
-  project), the files `git status` shows the command changed, and the end of
-  the output (40 lines after a failure, 10 after a success).
+  carries the result, unique compiler errors (`error CS0103: ...`), the test
+  counts of an NUnit results file (`{results_file}`, written outside the
+  project) with each test assembly by name and the failed tests, the files
+  `git status` shows the command changed, and the end of the output: 40
+  lines after a failure that named no compiler error, 10 otherwise (after a
+  success, and when the errors are listed above it).
 - A command given `{results_file}` must write it. If it exits 0 but wrote no
   results file, an unreadable one, or one with 0 tests run, the report says
   FAILED and why: the tests didn't run or didn't finish (a launcher that
