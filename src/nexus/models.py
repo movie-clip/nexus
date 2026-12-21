@@ -140,7 +140,12 @@ class CostMeter(BaseCallbackHandler):
     """Prices every model call of a run as it finishes, and logs it.
 
     Attached to the run's config, it sees every call: the orchestrator's and
-    those inside each specialist. ``total`` is what this attempt has spent,
+    those inside each specialist. A reply the API cut off at the output limit
+    gets a warning line of its own: the log is the only record of a cut that
+    the agent goes on after, and a cut reply's tool call is lost. A real run
+    lost two engineer rounds that way (2026-12-20).
+
+    ``total`` is what this attempt has spent,
     including a step that later failed. ``unsaved`` is the part of it spent
     since a step last finished (``step_finished``): the cost of the step now
     running, which reaches the run's state only if that step finishes.
@@ -170,13 +175,16 @@ class CostMeter(BaseCallbackHandler):
 
     def on_llm_end(self, response: LLMResult, *, run_id: UUID, **kwargs: Any) -> None:
         cost = 0.0
+        cut_after: int | None = None
         for generations in response.generations:
             for generation in generations:
                 message = getattr(generation, "message", None)
-                usage = getattr(message, "usage_metadata", None)
-                if message is not None and usage:
-                    model = message.response_metadata.get("model_name", "unknown")
-                    cost += cost_usd({model: usage})
+                usage: UsageMetadata | None = getattr(message, "usage_metadata", None)
+                metadata = getattr(message, "response_metadata", None) or {}
+                if usage:
+                    cost += cost_usd({metadata.get("model_name", "unknown"): usage})
+                if metadata.get("stop_reason") == "max_tokens":
+                    cut_after = usage.get("output_tokens", 0) if usage else 0
         with self._lock:
             who = self._who.pop(run_id, "model")
             self.calls += 1
@@ -184,6 +192,13 @@ class CostMeter(BaseCallbackHandler):
             self.unsaved += cost
             calls, total = self.calls, self.total
         log.info("model call %d (%s): $%.4f, run so far $%.4f", calls, who, cost, total)
+        if cut_after is not None:
+            log.warning(
+                "model call %d (%s) was cut off at the output limit after %d output tokens",
+                calls,
+                who,
+                cut_after,
+            )
 
     def step_finished(self) -> None:
         """A step of the run finished: its cost is in the run's state now."""

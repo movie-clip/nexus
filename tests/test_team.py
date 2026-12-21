@@ -11,7 +11,16 @@ from nexus.errors import InputError
 from nexus.models import PRICES
 from nexus.pipelines import team
 from nexus.run import run_pipeline
-from tests.fakes import ScriptedOrchestrator, decide, final, reviewing, scripted, user_text
+from tests.fakes import (
+    ScriptedOrchestrator,
+    api_reply,
+    claude_replying,
+    decide,
+    final,
+    reviewing,
+    scripted,
+    user_text,
+)
 
 REQUEST = "How does jumping work?"
 
@@ -289,6 +298,54 @@ def test_every_model_call_is_priced_and_logged_as_it_ends(project, caplog):
     assert lines == [
         "model call 1 (scout): $0.1000, run so far $0.1000",
         "model call 2 (scout): $0.2000, run so far $0.3000",
+    ]
+
+
+def model_log(caplog) -> list[tuple[str, str]]:
+    return [(r.levelname, r.getMessage()) for r in caplog.records if r.name == "nexus.models"]
+
+
+def test_a_reply_cut_off_at_the_output_limit_is_logged(project, caplog):
+    """The log is the only place such a cut shows when the agent goes on after
+    it: a real run lost two engineer rounds to cuts its log never named
+    (2026-12-20)."""
+    cut = priced_search(16_000)
+    cut.response_metadata["stop_reason"] = "max_tokens"
+    orch = ScriptedOrchestrator(decide("scout", brief="b"), decide("finish", answer="a"))
+    scout = scripted(cut, final("r", 0, 20_000, model="claude-sonnet-5-5"))
+    with caplog.at_level(logging.INFO, logger="nexus.models"):
+        run_team(project, orch, {"scout": [scout]})
+    assert model_log(caplog) == [
+        ("INFO", "model call 1 (scout): $0.1600, run so far $0.1600"),
+        (
+            "WARNING",
+            "model call 1 (scout) was cut off at the output limit after 16000 output tokens",
+        ),
+        ("INFO", "model call 2 (scout): $0.2000, run so far $0.3600"),
+    ]
+
+
+def test_the_cut_is_read_from_what_the_api_answers(project, caplog):
+    """Through nexus's real Claude client: the libraries name the reason, and a
+    reply that ended by itself is not called cut off."""
+    usage = {"input_tokens": 0, "output_tokens": 16_000}
+    replies = [
+        api_reply([{"type": "text", "text": "half a rep"}], "max_tokens", usage=usage),
+        api_reply([{"type": "text", "text": "a whole report"}], "end_turn", usage=usage),
+    ]
+    orch = ScriptedOrchestrator(
+        decide("scout", brief="b"), decide("scout", brief="c"), decide("finish", answer="a")
+    )
+    scouts = [claude_replying(replies[0]), claude_replying(replies[1])]
+    with caplog.at_level(logging.INFO, logger="nexus.models"):
+        run_team(project, orch, {"scout": scouts})
+    assert model_log(caplog) == [
+        ("INFO", "model call 1 (scout): $0.1600, run so far $0.1600"),
+        (
+            "WARNING",
+            "model call 1 (scout) was cut off at the output limit after 16000 output tokens",
+        ),
+        ("INFO", "model call 2 (scout): $0.1600, run so far $0.3200"),
     ]
 
 

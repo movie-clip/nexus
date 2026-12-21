@@ -217,7 +217,10 @@ request -> orchestrator -+- scout ---------------------------------------------+
   follow-up is a new request with its own rounds and budget; the printed cost
   is the whole run's, plus this request's after a follow-up.
 - Every model call is logged with its cost as it ends, e.g.
-  `model call 7 (scout): $0.0312, run so far $0.4123`. What a failed step
+  `model call 7 (scout): $0.0312, run so far $0.4123`. A reply that stopped
+  at the model's output limit gets a warning line as well, e.g.
+  `model call 40 (engineer) was cut off at the output limit after 16000 output tokens`:
+  a tool call it was writing is lost. What a failed step
   spent is added to the run's cost, so the request's budget counts it and a
   step that keeps failing runs out of budget instead of retrying for free. The
   same holds when you stop a run with Ctrl+C. Only a run killed outright (a

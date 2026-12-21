@@ -285,14 +285,20 @@ def test_a_specialist_that_was_cut_short_is_reported():
         if line.startswith("- **Say what a specialist missed.**")
     ]
     # The report's own note also says "step limit of", so the log call is pinned.
-    for call, phrase in (
-        ('log.info("step limit of %d model calls reached', "step limit of"),
+    for file, call, phrase in (
+        ("agents.py", 'log.info("step limit of %d model calls reached', "step limit of"),
         (
+            "agents.py",
             'log.warning("%s failed (%s); the agent was told and goes on"',
             "the agent was told and goes on",
         ),
+        (
+            "models.py",
+            '"model call %d (%s) was cut off at the output limit after %d output tokens"',
+            "was cut off at the output limit",
+        ),
     ):
-        assert call in source("agents.py")
+        assert call in source(file)
         assert phrase in call and f'"{phrase}"' in notes
 
 
