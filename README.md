@@ -214,6 +214,12 @@ request -> orchestrator -+- scout ---------------------------------------------+
   failed and goes on another way, its report names each such call, and the
   error is in the run's log. Any other error in a tool, and any error in a
   tool that changes files, still stops the run at that step.
+- A reply that reaches the output limit while the model is still thinking has
+  no text and no tool call. It is dropped, the specialist is told and the
+  model is called again, at most twice in one round; the call is still paid
+  for and counts toward the specialist's model calls, and the log names it. A
+  reply cut off later is kept: its tool calls run, and a report that was cut
+  off says so.
 
   When rounds or budget run out, the only choice offered is "finish". Each
   follow-up is a new request with its own rounds and budget; the printed cost

@@ -303,6 +303,20 @@ def test_a_review_that_was_cut_off_is_no_review(project):
     assert result.state["cost_usd"] > 0  # what it spent still counts
 
 
+def test_a_review_cut_off_while_thinking_is_no_review_either(project):
+    """It is not asked again, as other specialists are (``StepLimit.after_model``):
+    LangChain raises a last reply that isn't the verdict before that step runs.
+    One reply only: asking again would find none."""
+    thinking = {"type": "thinking", "thinking": "The batch adds", "signature": "sig"}
+    _, graph = one_change(claude_replying(api_reply([thinking], "max_tokens")))
+    result = start(project, graph)
+
+    assert result.waiting_for["review"] == (
+        "The batch was not reviewed: the review ended without a verdict. "
+        "(The reply was cut off at the model's output limit; this report is incomplete.)"
+    )
+
+
 def test_a_review_that_was_declined_is_no_review(project):
     _, graph = one_change(claude_replying(REFUSAL))
     result = start(project, graph)

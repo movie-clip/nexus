@@ -465,3 +465,16 @@ def test_a_file_put_back_before_the_next_engineer_is_staged_again(project):
     message = second.seen_prompts[0][-1].text
     assert "Staged again: /Jump.cs." in message
     assert "Not staged again" not in message
+
+
+def test_a_round_is_not_lost_to_a_reply_cut_off_while_thinking(project):
+    """A real run lost two engineer rounds this way (2026-12-20): each ended
+    with nothing staged, and the orchestrator had to send the engineer again."""
+    cut = final("")
+    cut.response_metadata["stop_reason"] = "max_tokens"
+    engineer = scripted(cut, *engineer_that_edits().messages)
+    orch = ScriptedOrchestrator(decide("engineer", brief="Set Speed to 12f in /Jump.cs."))
+    result = start(project, make_graph(orch, [engineer]))
+    assert result.status == "waiting"
+    assert result.waiting_for["files"] == ["/Jump.cs"]
+    assert result.waiting_for["summary"].startswith("Raised Speed to 12 in Jump.cs.")

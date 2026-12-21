@@ -297,6 +297,11 @@ def test_a_specialist_that_was_cut_short_is_reported():
             '"model call %d (%s) was cut off at the output limit after %d output tokens"',
             "was cut off at the output limit",
         ),
+        (
+            "agents.py",
+            '"it was dropped and the agent was told (%d of %d)"',
+            "it was dropped and the agent was told",
+        ),
     ):
         assert call in source(file)
         assert phrase in call and f'"{phrase}"' in notes

@@ -6,7 +6,7 @@ import tempfile
 from collections.abc import Callable, Collection, Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from deepagents import (
     FilesystemPermission,
@@ -21,16 +21,19 @@ from deepagents.middleware import FilesystemMiddleware
 from deepagents.middleware.filesystem import FsToolName
 from langchain.agents.middleware import (
     AgentMiddleware,
+    AgentState,
     ModelCallLimitMiddleware,
     ModelRequest,
     ToolCallRequest,
     ToolErrorMiddleware,
+    hook_config,
 )
 from langchain.agents.structured_output import ProviderStrategy, StructuredOutputValidationError
 from langchain_core.callbacks import get_usage_metadata_callback
 from langchain_core.exceptions import ModelRefusalError
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import HumanMessage
+from langchain_core.messages import AIMessage, HumanMessage, RemoveMessage
+from langgraph.runtime import Runtime
 
 from nexus.models import cost_usd
 from nexus.project_fs import Private, ProjectFiles
@@ -190,6 +193,19 @@ LAST_STEP = (
     "you could not finish or check."
 )
 
+# Thinking counts toward the output limit (``nexus.models.MAX_REPLY_TOKENS``),
+# so a reply can reach it before the model has written anything. Nothing of
+# such a reply is kept, its thinking included, so the agent must be told.
+CUT_OFF = (
+    "Your last reply reached the limit on how much one reply may hold while you "
+    "were still thinking. It had no text and no tool call, so it was dropped and "
+    "nothing of it was kept. Go on with the task from here, in smaller steps: "
+    "settle the next step and take it in this reply, and leave the rest for the "
+    "replies after it."
+)
+# How many such replies one agent run drops before it keeps one, which ends the run.
+CUT_RETRIES = 2
+
 
 # What a read tool may raise over one file and the agent can work around: text
 # that can't be decoded, and the file system's own errors (a locked file, a
@@ -222,6 +238,9 @@ class StepLimit(AgentMiddleware):
     report. A real run lost a scout's twelve calls to one search that raised
     (2026-12-20). Tools that change files are not covered: a write that failed
     partway stops the run, as every other error does.
+
+    And it keeps the run going over a reply the output limit cut off before
+    the model had written anything (``after_model``); ``dropped`` counts them.
     """
 
     def __init__(self, max_calls: int) -> None:
@@ -231,6 +250,7 @@ class StepLimit(AgentMiddleware):
         self.max_calls = max_calls
         self.calls = 0
         self.reached = False
+        self.dropped = 0
         self.failed_tools: list[str] = []
 
     def wrap_model_call(self, request: ModelRequest, handler: Callable):
@@ -243,6 +263,41 @@ class StepLimit(AgentMiddleware):
                 tool_choice={"type": "none"},
             )
         return handler(request)
+
+    @hook_config(can_jump_to=["model"])
+    def after_model(self, state: AgentState, runtime: Runtime) -> dict[str, Any] | None:
+        """Drop a reply that reached the output limit with no text and no tool
+        call, tell the agent (``CUT_OFF``) and call the model again.
+
+        An agent whose reply calls no tool has ended, so such a reply ended
+        the run with nothing: a real run lost two engineer rounds that way
+        (2026-12-20). The reply is taken out of the conversation, not kept
+        beside the note: the API is then sent what it was sent before plus
+        one more user text. It was a model call like any other: paid for,
+        and counted toward the step limit by this class (not by the hard
+        stop underneath, whose count this jump skips).
+
+        Not dropped: a cut reply on the last allowed call, or after
+        ``CUT_RETRIES`` were dropped (``run_agent``'s report then says it was
+        cut off); one that wrote text, which may be the report; and one that
+        called a tool, whose calls run as always (one the cut left without
+        an argument fails as a tool error the agent sees). An agent with a
+        result format (``batch_reviewer``) never gets here with such a
+        reply: LangChain has already raised it as not in the format.
+        """
+        last = state["messages"][-1]
+        if self.reached or self.dropped >= CUT_RETRIES or not _cut_before_anything(last):
+            return None
+        self.dropped += 1
+        log.warning(
+            "a reply cut off at the output limit held no text and no tool call; "
+            "it was dropped and the agent was told (%d of %d)",
+            self.dropped,
+            CUT_RETRIES,
+        )
+        # LangGraph gives every message in the conversation an id.
+        gone = RemoveMessage(id=cast(str, last.id))
+        return {"messages": [gone, HumanMessage(CUT_OFF)], "jump_to": "model"}
 
     def tool_failed(self, exc: Exception, request: ToolCallRequest) -> str | None:
         """``ToolErrorMiddleware``'s handler: what the agent is told, or None to
@@ -258,6 +313,16 @@ class StepLimit(AgentMiddleware):
         hard_stop = ModelCallLimitMiddleware(run_limit=self.max_calls, exit_behavior="end")
         read_errors = ToolErrorMiddleware(self.tool_failed, tools=list(READ_TOOLS))
         return [hard_stop, self, read_errors]
+
+
+def _cut_before_anything(message: Any) -> bool:
+    """Whether a reply reached the output limit with no text and no tool call."""
+    return (
+        isinstance(message, AIMessage)
+        and message.response_metadata.get("stop_reason") == "max_tokens"
+        and not message.tool_calls
+        and not message.text.strip()
+    )
 
 
 def existing_dir(path: str) -> str:
