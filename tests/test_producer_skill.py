@@ -443,14 +443,15 @@ def test_the_stage_has_its_seven_steps_in_order():
     ]
 
 
+VERDICT = "- **Propose a verdict, then ask for theirs:**"
+
+
 def test_who_answered_what_is_kept_with_the_verdict():
     """So a run stays usable as a test case of nexus: which of its questions a
     source could answer, and whether its own recommendation held."""
     _, body = skill()
     (verdict,) = [
-        line
-        for line in section(body, "8. After the run").splitlines()
-        if line.startswith("- **Ask for their verdict:**")
+        line for line in section(body, "8. After the run").splitlines() if line.startswith(VERDICT)
     ]
     assert "`answers`" in verdict
     assert re.findall(r"`(checked|settled|user)`", verdict) == ["checked", "settled", "user"]
@@ -498,3 +499,90 @@ def test_both_ways_into_the_questions_stage_are_signposted_in_the_run_section():
     (asked,) = [line for line in lines if line.startswith("At a pause for a question")]
     assert "Don't pass the question straight on" in asked
     assert "don't answer it straight away" in asked and "section 7" in asked
+
+
+# --- what the producer's run of 2026-12-20 showed -----------------------------------
+# Thread impact-definitions, three goes: the producer told the user what share of
+# the cost had been wasted, a figure nothing had measured; it asked for a verdict
+# without saying what it had found itself; and the user gave their go, then met
+# Claude Code's own prompt, which they did not expect.
+
+
+def test_a_number_the_producer_gives_has_a_place_it_came_from():
+    _, body = skill()
+    (numbers,) = [
+        line
+        for line in section(body, "8. After the run").splitlines()
+        if line.startswith("- **Give a number only with where it is from.**")
+    ]
+    # The two places nexus states a cost: its last output line, and the log.
+    assert "cost=$" in source("__main__.py") and "`cost=`" in numbers
+    call = 'log.info("model call %d (%s): $%.4f, run so far $%.4f"'
+    assert call in source("models.py") and '"run so far"' in numbers
+    assert "`runs/logs/<thread>/run.log`" in numbers
+    # Each start and each resume counts from zero: it makes its own meter.
+    assert "meter = CostMeter()" in source("run.py")
+    assert "starts again at each start and each resume" in numbers
+    assert "name the calls or the rounds you counted" in numbers
+    assert "Don't give a number for what a run wasted" in numbers
+
+
+def test_the_producer_proposes_a_verdict_and_the_users_is_the_one_recorded():
+    _, body = skill()
+    lines = section(body, "8. After the run").splitlines()
+    (verdict,) = [line for line in lines if line.startswith(VERDICT)]
+    assert lines[-1] == verdict  # the last thing it does
+    proposal, asking = verdict.index("you would give"), verdict.index("Did this run do")
+    assert proposal < verdict.index("marked as your opinion") < asking
+    assert "Their answer is the verdict" in verdict
+    # Both are kept, each under its own key, so the user's stay tellable from the producer's.
+    keys = re.findall(r"`([a-z_]+)` \(", verdict)
+    assert keys[:7] == [
+        "request",
+        "cost_usd",
+        "verdict",
+        "note",
+        "proposed",
+        "proposed_why",
+        "question",
+    ]
+    assert "`verdict` (theirs:" in verdict and "`proposed` (yours" in verdict
+    assert verdict.endswith("If they don't answer, write nothing.")
+    fields, _ = skill()
+    assert "propose a verdict and record theirs" in fields["description"]
+
+
+def test_the_user_is_told_that_claude_code_asks_once_more():
+    _, body = skill()
+    start = section(body, "6. Run it").splitlines()[1]
+    assert "Claude Code asks the user to confirm each nexus command" in start
+    assert "Before each one, tell the user in one line" in start
+    assert "starts only when they approve it there" in start
+    # The prompt stays (the user's choice, 2026-12-21); see the settings tests above.
+
+
+def test_what_a_check_needs_from_the_user_is_read_from_the_project_file():
+    """impact's check is Unity itself since 2026-12-21, and Unity can't open a
+    project the Editor has open. The project file says so in a comment."""
+    _, body = skill()
+    (read,) = [
+        line
+        for line in section(body, "1. Find the project").splitlines()
+        if line.startswith("- Read the file.")
+    ]
+    assert "what a check needs from the user" in read
+    impact = (ROOT / "projects" / "impact.toml").read_text(encoding="utf-8")
+    assert "The Unity Editor must be closed" in impact
+    (first,) = [
+        line
+        for line in section(body, "5. Show the user, then wait").splitlines()
+        if line.startswith("- anything the user should do first")
+    ]
+    assert "closing a program" in first
+
+
+def test_the_text_has_no_dollar_sign_but_the_one_for_the_users_words():
+    """Claude Code fills in placeholders that start with a dollar sign, as it
+    does `$ARGUMENTS`. A price written with one could be taken for one."""
+    _, body = skill()
+    assert body.count("$") == 1 and "\n$ARGUMENTS\n" in body

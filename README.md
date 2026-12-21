@@ -443,7 +443,8 @@ The skill (`.claude/skills/nexus-request/SKILL.md`) has the session:
   part of the work is nexus's, the producer's and yours;
 - show you the request, the full command (flags inside their limits), a thread
   name, an expected cost and any branch it would create, and wait for your go;
-- start the run in the background; at a pause show you the diff and nexus's
+- start the run in the background, telling you first that Claude Code will
+  now ask you to approve the command; at a pause show you the diff and nexus's
   review with its own reading beside it, and pass on your approve or reject;
 - when nexus stops with questions, or finishes with decisions left open, sort
   each question: a fact a source can show (the session checks it and names the
@@ -456,9 +457,12 @@ The skill (`.claude/skills/nexus-request/SKILL.md`) has the session:
   example), and commit, push or open a pull request only when you ask. On a
   project set to `changes = "auto"` it shows you the diff of what nexus wrote
   without asking, and it says when the run's log shows that a specialist ran
-  out of steps or had a search fail;
-- ask whether the run did what you wanted, and append your answer to
-  `runs/verdicts.jsonl`.
+  out of steps or had a search fail. A cost it states comes from nexus's
+  output or the run's log, with the model calls it counted; it gives no
+  figure for what a run wasted;
+- say which verdict it would give and why, ask whether the run did what you
+  wanted, and append your answer to `runs/verdicts.jsonl`, with its own
+  proposal beside it under a key of its own.
 
 What it never does: change the project's code itself, approve a batch or a
 command on its own, answer a question of nexus's without a source it can

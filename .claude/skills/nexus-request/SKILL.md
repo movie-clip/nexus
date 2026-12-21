@@ -1,6 +1,6 @@
 ---
 name: nexus-request
-description: Produce one nexus run for the user. Investigate the project, write the request, show the command and its cost, start it on the user's go, pass on their approve or reject, answer the questions of nexus that a source can settle and bring the rest to the user, check the result and record their verdict. Started only by the user, with /nexus-request.
+description: Produce one nexus run for the user. Investigate the project, write the request, show the command and its cost, start it on the user's go, pass on their approve or reject, answer the questions of nexus that a source can settle and bring the rest to the user, check the result, propose a verdict and record theirs. Started only by the user, with /nexus-request.
 argument-hint: [what to do and in which project]
 disable-model-invocation: true
 ---
@@ -32,7 +32,7 @@ You are the producer around one run. You do what nexus can't: investigate, write
 Each file in `projects/*.toml` describes one project. Its `path` says which folder it is for. Find the one for the project the user means.
 
 - If no file matches, stop: nexus has no checks for that project yet, and the user decides whether to add a project file first.
-- Read the file. `verify` lists the commands nexus runs by itself after every approved batch. Each command has an `approval`: `auto` runs without asking, `ask` pauses the run for the user. `changes = "auto"` lets nexus write a batch without asking once its own review found no problems; without that line every batch waits for the user. `private` lists paths nexus's agents can't open or change. The comments say what was left out on purpose and why.
+- Read the file. `verify` lists the commands nexus runs by itself after every approved batch. Each command has an `approval`: `auto` runs without asking, `ask` pauses the run for the user. `changes = "auto"` lets nexus write a batch without asking once its own review found no problems; without that line every batch waits for the user. `private` lists paths nexus's agents can't open or change. The comments say what was left out on purpose and why, and what a check needs from the user, such as a program that must be closed while the run changes files.
 - **A run that already exists:** when the user names a thread instead of new work, don't write a new request. `uv run python -m nexus.resume --thread <name> --show` prints where it stands and runs nothing. Then go to the part that fits: section 6 for a pause or a failed step, section 7 for questions or decisions left open, section 8 for a finished run.
 
 ## 2. Look before you write
@@ -77,7 +77,7 @@ Show all of this in one message and start nothing:
 - the command: `uv run python -m nexus '<request>' --project <path> --thread <name> --budget <usd> --max-rounds <n>`, run from this repository's root;
 - a thread name that says project, topic and date, such as `impact-unity-upgrade-1219` (nexus refuses a name that already exists);
 - the cost you expect, said as an estimate, with what it is based on: earlier runs of the same size in `runs/verdicts.jsonl` if there are any, otherwise say you have nothing to base it on;
-- anything the user should do first, such as committing their own work;
+- anything the user should do first, such as committing their own work or closing a program that a check can't run beside;
 - the branch you would create, if any;
 - your part and their part after the run.
 
@@ -87,7 +87,7 @@ Then wait for the user's go. A go covers that command only.
 
 ## 6. Run it
 
-Check again that what the user was to do first is done, such as their work committed or a program closed. Then create the agreed branch and start the command in the background: a run takes minutes, longer than a foreground command may. Keep its whole output and its exit code. Every log line of the run also goes to `runs/logs/<thread>/run.log`; read that file when you need the run's lines again. Claude Code asks the user to confirm each nexus command; that prompt is on purpose.
+Check again that what the user was to do first is done, such as their work committed or a program closed. Then create the agreed branch and start the command in the background: a run takes minutes, longer than a foreground command may. Keep its whole output and its exit code. Every log line of the run also goes to `runs/logs/<thread>/run.log`; read that file when you need the run's lines again. Claude Code asks the user to confirm each nexus command; that prompt is on purpose. Before each one, tell the user in one line that this prompt comes next and that the command starts only when they approve it there.
 
 - exit 0: finished. The answer is at the end of the output. When it leaves decisions open, go to section 7.
 - exit 1: finished, with errors recorded in the run. Report them with the answer.
@@ -132,8 +132,9 @@ This is for a run that waits with a question, and for a run that finished withou
 ## 8. After the run
 
 - **Check the result yourself.** Look at the project's git status and diff: only the expected files changed. Run the `auto` checks again. Read the changed code against the request. Open the logs and result files the output names under `runs/logs/`: nexus's agents can't open them, so whatever nexus says about their contents is unchecked until you look. Then say plainly what was done, what was not, and what you could not check.
+- **Give a number only with where it is from.** What the run cost is on nexus's last output line, as `cost=`. What a part of it cost is in `runs/logs/<thread>/run.log`: each model call has a line there with its role, its cost and "run so far", a total that starts again at each start and each resume. Take a share from those lines and name the calls or the rounds you counted. Don't give a number for what a run wasted, or for what another way of doing the work would have cost: nothing measured either. Say what happened instead, in the log's own figures.
 - **Show what was written without asking.** When the output ends with a list of files under "Written without asking", nobody saw those changes before they were written. Show the user the project's `git diff` for those files in full, with your reading of it, before anything else.
 - **Say what a specialist missed.** Search `runs/logs/<thread>/run.log` for "step limit of" (a specialist ran out of model calls and wrote its report early), "the agent was told and goes on" (a search or a read failed on a file), "was cut off at the output limit" (a reply stopped at the most a model may write at once; a file it was writing is lost, and a report it was writing ends early) and "it was dropped and the agent was told" (such a reply stopped before it held anything, so nexus asked the model again; the call was still paid for). Tell the user which specialist it was: its report may have gaps.
 - **Do your agreed part,** such as screenshots or timing a command, and show the results.
 - **Commit, push, pull request:** only if the user asks now.
-- **Ask for their verdict:** "Did this run do what you wanted?" Append their answer as one line of JSON to `runs/verdicts.jsonl` with the keys `date`, `thread`, `project`, `request` (its first sentence), `cost_usd` (as nexus printed it), `verdict` (`yes`, `partly` or `no`) and `note` (their words). When the run had questions, add the key `answers`: one entry per question with `question` (a few words), `by` (`checked`, `settled` or `user`) and `as_nexus_recommended` (true, false, or null when nexus recommended nothing). Record their verdict, not yours. If they don't answer, write nothing.
+- **Propose a verdict, then ask for theirs:** Say which of `yes`, `partly` or `no` you would give and why, from what you checked above, marked as your opinion. Then ask: "Did this run do what you wanted?" Their answer is the verdict; yours is never recorded in its place. Append one line of JSON to `runs/verdicts.jsonl` with the keys `date`, `thread`, `project`, `request` (its first sentence), `cost_usd` (as nexus printed it), `verdict` (theirs: `yes`, `partly` or `no`), `note` (their words), `proposed` (yours, one of the same three) and `proposed_why` (your reasons, in a sentence or two). When the run had questions, add the key `answers`: one entry per question with `question` (a few words), `by` (`checked`, `settled` or `user`) and `as_nexus_recommended` (true, false, or null when nexus recommended nothing). If they don't answer, write nothing.
