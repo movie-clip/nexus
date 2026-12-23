@@ -569,6 +569,8 @@ src/nexus/
     smoke.py      the engine's own test pipeline: routing scenarios and failure drills
 projects/         per-project commands the tester may run (<name>.toml)
 .claude/          for Claude Code: the nexus-request producer skill, and rules that make it ask before nexus commands
+CLAUDE.md         for Claude Code: where this repo's issues are tracked
+docs/agents/      issue-tracker.md: issues live in GitHub Issues, and how the agent skills use them
 scripts/check.py  every check nexus must pass
 tests/
 research/         request-lifecycle.md (kept current), dated reports, the archived starting research
